@@ -32,6 +32,26 @@ The affordability map measures how many Big Macs one day of GDP per capita buys 
 
 The three charts—`BumpChart`, `AffordabilityMap`, and `InflationComparison`—each have their own `.chart-region` in `src/routes/+page.svelte`. Add new chart components under `src/lib/components` and keep pure logic in `src/lib/*.ts`. Put browser-served assets or data under `static` and reference them using SvelteKit's `base` path when building URLs.
 
+## Scrollytelling with `Scroll.svelte`
+
+Import the shared container from `$lib/components/Scroll.svelte`. It follows the course lecture's `Scroll` API, which is based on Lea Verou's svelte-scrolly. Svelte 5 runes components use snippets, so pass the visualization as a `viz` snippet instead of `<div slot="viz">`.
+
+```svelte
+<Scroll bind:progress layout="story-first" storyWidth="1fr" vizWidth="1fr" gap="4rem" vizTop="2em" margin={30}>
+	<!-- story step elements -->
+	{#snippet viz()}<MyChart />{/snippet}
+</Scroll>
+```
+
+- `progress` (bindable, 0–100) is the share of the story column above the reading line. The reading line is the middle of the viewport, or 80% of its height in the overlap layout.
+- Derive steps and stages from `progress` with `$derived` and fixed thresholds. Give the steps equal heights so the thresholds line up with them.
+- `layout` is `story-first`, `viz-first`, or `overlap`. Below 720px, every layout uses overlap: the story scrolls over the sticky viz.
+- In overlap, story elements let pointer events through. Set `pointer-events: auto` and a solid background on your step cards.
+- `margin` is the space in px between the sticky viz and the bottom of the viewport. Set `--scroll-tail` on an ancestor to keep the viz pinned after the last step.
+- Call `scrollToProgress(value)` on the component instance (`bind:this`) to jump to a point in the story.
+
+`AffordabilityStory.svelte` is a complete example.
+
 ## GitHub Pages
 
 The static build uses the production base path /bigmacflation-5609, writes the SvelteKit shell to build/index.html, and includes a 404.html fallback. The GitHub Pages workflow configures Pages, builds the site, and uploads only the build directory as the deployment artifact. In the repository’s Pages settings, set the deployment source to **GitHub Actions** so Pages serves that artifact rather than the branch README.
