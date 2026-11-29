@@ -314,6 +314,24 @@ export function groupOf(change: number | undefined): RevealGroup | undefined {
 }
 
 /**
+ * Filtering: in the story, a place shows its colour and change only after its group is revealed.
+ * A null view is explore mode, where every place is revealed.
+ */
+export function isRevealedIn(view: StageView | null, change: number | undefined): boolean {
+	if (!view) return true;
+	const group = groupOf(change);
+	return group !== undefined && view.reveal.includes(group);
+}
+
+export type PlaceSummary = { name: string; price: string; gdp: string; bigMacs: string; change?: string };
+
+/** Accessible label for a map place. It leaves out the change while the place is unrevealed. */
+export function placeLabel({ name, price, gdp, bigMacs, change }: PlaceSummary): string {
+	const changePart = change === undefined ? '' : ` Change: ${change}.`;
+	return `${name}. Big Mac local price: ${price}. GDP per capita per day: ${gdp}. Big Macs per day: ${bigMacs}.${changePart}`;
+}
+
+/**
  * Rank the entities of one group for the fade-in stagger.
  * Ascending |log2(change)| so the largest changes arrive last; ties break by name.
  * Returns name → rank (0-based).

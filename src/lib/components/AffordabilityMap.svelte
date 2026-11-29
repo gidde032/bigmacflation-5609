@@ -21,6 +21,8 @@
 		STORY_END,
 		STORY_START,
 		groupOf,
+		isRevealedIn,
+		placeLabel,
 		planTransition,
 		revealDelay,
 		revealOrder,
@@ -143,7 +145,9 @@
 	let zoomBehavior: d3.ZoomBehavior<SVGSVGElement, unknown> | undefined;
 	let zoomReady = $state(false);
 	let reducedMotion = $state(false);
-	let tip = $state<{ x: number; y: number; flipX: boolean; flipY: boolean; details: TooltipDetails } | null>(null);
+	// A place tooltip keeps its entity, so its details follow the story stage while it stays open.
+	let tip = $state<{ x: number; y: number; flipX: boolean; flipY: boolean; entity?: Entity; details: TooltipDetails } | null>(null);
+	let tipDetails = $derived(tip ? (tip.entity ? tooltipDetails(tip.entity) : tip.details) : null);
 
 	onMount(() => {
 		const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -346,9 +350,7 @@
 	});
 
 	function isRevealed(entity: Entity): boolean {
-		if (!view) return true;
-		const group = groupOf(entityChange(entity));
-		return group !== undefined && view.reveal.includes(group);
+		return isRevealedIn(view, entityChange(entity));
 	}
 
 	function fillFor(entity: Entity): string {
@@ -419,15 +421,9 @@
 		const price = `${yearRange}: ${valueAt(entity.start, shownStart, (row) => row.local_price, formatter)} → ${valueAt(entity.end, shownEnd, (row) => row.local_price, formatter)}${currencyLabel}`;
 		const gdp = `${yearRange}: ${valueAt(entity.start, shownStart, (row) => row.GDP_local / 365, formatter)} → ${valueAt(entity.end, shownEnd, (row) => row.GDP_local / 365, formatter)}${currencyLabel}`;
 		const bigMacs = `${yearRange}: ${valueAt(entity.start, shownStart, bigMacsPerDay, oneDecimal)} → ${valueAt(entity.end, shownEnd, bigMacsPerDay, oneDecimal)}`;
-		const details = {
-			name: entity.name,
-			price,
-			gdp,
-			bigMacs,
-			change: changeText(entity),
-			label: `${entity.name}. Big Mac local price: ${price}. GDP per capita per day: ${gdp}. Big Macs per day: ${bigMacs}. Change: ${changeText(entity)}.`
-		};
-		return details;
+		// An unrevealed place in the story keeps its change hidden until its group fades in.
+		const summary = { name: entity.name, price, gdp, bigMacs, change: isRevealed(entity) ? changeText(entity) : undefined };
+		return { ...summary, label: placeLabel(summary) };
 	}
 
 	function entityLabel(entity: Entity): string {
@@ -441,6 +437,7 @@
 			y,
 			flipX: x > stage.clientWidth * 0.56,
 			flipY: y > stage.clientHeight * 0.64,
+			entity,
 			details: tooltipDetails(entity)
 		};
 	}
@@ -679,7 +676,7 @@
 			{/each}
 		</div>
 		</div>
-		{#if tip}
+		{#if tip && tipDetails}
 			<div
 				class="map-tooltip"
 				class:flip-x={tip.flipX}
@@ -688,14 +685,16 @@
 				style:top="{tip.y}px"
 				role="tooltip"
 			>
-				<strong>{tip.details.name}</strong>
-				{#if tip.details.note}
-					<p>{tip.details.note}</p>
+				<strong>{tipDetails.name}</strong>
+				{#if tipDetails.note}
+					<p>{tipDetails.note}</p>
 				{:else}
-					<p><b>Big Mac local price:</b> {tip.details.price}</p>
-					<p><b>GDP per capita per day:</b> {tip.details.gdp}</p>
-					<p><b>Big Macs per day:</b> {tip.details.bigMacs}</p>
-					<p><b>Change:</b> {tip.details.change}</p>
+					<p><b>Big Mac local price:</b> {tipDetails.price}</p>
+					<p><b>GDP per capita per day:</b> {tipDetails.gdp}</p>
+					<p><b>Big Macs per day:</b> {tipDetails.bigMacs}</p>
+					{#if tipDetails.change !== undefined}
+						<p><b>Change:</b> {tipDetails.change}</p>
+					{/if}
 				{/if}
 			</div>
 		{/if}

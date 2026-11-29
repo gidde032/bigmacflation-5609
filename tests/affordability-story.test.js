@@ -27,6 +27,8 @@ const {
 	affordabilityRanking,
 	bodyText,
 	changedChannels,
+	isRevealedIn,
+	placeLabel,
 	planTransition,
 	revealDelay,
 	revealOrder,
@@ -163,6 +165,35 @@ test('skips and reversals stay sequential: exits, then fills, then camera, then 
 	assert.ok(relock.cameraDelay >= relock.fillDelay + FILL_MS);
 	// Explore year changes re-plan to zero delays.
 	assert.equal(planTransition(STAGES['5b'], STAGES['5b']).fillDelay, 0);
+});
+
+test('unrevealed places keep their change out of the tooltip and aria-label', () => {
+	const easier = 2.5;
+	const harder = 0.67;
+	const summary = { name: 'Japan', price: 'p', gdp: 'g', bigMacs: 'b' };
+	const label = (change) => placeLabel({ ...summary, change });
+
+	// Explore mode (no story view) reveals every place.
+	assert.equal(isRevealedIn(null, harder), true);
+	assert.equal(isRevealedIn(null, undefined), true);
+
+	// Stage 1a reveals nothing; 2a reveals easier places only; 3a adds harder places.
+	for (const change of [easier, harder, 1, undefined]) assert.equal(isRevealedIn(STAGES['1a'], change), false);
+	assert.equal(isRevealedIn(STAGES['2a'], easier), true);
+	assert.equal(isRevealedIn(STAGES['2a'], harder), false);
+	assert.equal(isRevealedIn(STAGES['3a'], harder), true);
+	assert.equal(isRevealedIn(STAGES['3a'], undefined), false, 'Places without both years stay unrevealed');
+
+	const hidden = label(undefined);
+	assert.equal(hidden, 'Japan. Big Mac local price: p. GDP per capita per day: g. Big Macs per day: b.');
+	assert.ok(!hidden.includes('Change'), 'An unrevealed label leaves out the change');
+	assert.equal(label('−32.7% harder'), hidden + ' Change: −32.7% harder.');
+
+	// The map component reads the change only through the reveal check.
+	const map = readFileSync(resolve(root, 'src/lib/components/AffordabilityMap.svelte'), 'utf8');
+	assert.match(map, /change: isRevealed\(entity\) \? changeText\(entity\) : undefined/);
+	assert.match(map, /label: placeLabel\(summary\)/);
+	assert.match(map, /\{#if tipDetails\.change !== undefined\}\s*<p><b>Change:<\/b>/);
 });
 
 test('revealOrder ranks by |log2(change)| ascending with name tie-breaks', () => {

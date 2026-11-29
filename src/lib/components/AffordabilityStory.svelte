@@ -111,6 +111,8 @@
 		--story-viz-top: 5.5rem;
 		/* Keep the unlocked map pinned after step 5 so readers can explore it. */
 		--scroll-tail: 70vh;
+		/* One height for every step: 2.5× the first version, so readers see each stage before it passes. */
+		--story-step-height: 200vh;
 		min-width: 0;
 	}
 
@@ -144,7 +146,7 @@
 		display: flex;
 		flex-direction: column;
 		justify-content: flex-start;
-		min-height: 80vh;
+		min-height: var(--story-step-height);
 	}
 
 	.story-card {
@@ -297,7 +299,7 @@
 		}
 
 		.story-step {
-			min-height: 80vh;
+			min-height: var(--story-step-height);
 		}
 	}
 </style>

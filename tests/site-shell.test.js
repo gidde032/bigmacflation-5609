@@ -629,3 +629,21 @@ test('the affordability story renders its steps, notes, skip link, and takeaway'
 		'Takeaway card 02 carries the 2004 → 2024 figures'
 	);
 });
+
+test('every affordability story step uses the one 200vh step height', () => {
+	const storyComponent = readFileSync(
+		resolve(root, 'src/lib/components/AffordabilityStory.svelte'),
+		'utf8'
+	);
+	const storyCss = storyComponent.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+	const rootRule = storyCss.match(/\.affordability-story\s*\{([^}]*)\}/)?.[1] ?? '';
+	assert.match(rootRule, /--story-step-height:\s*200vh;/, 'The story root sets --story-step-height: 200vh');
+	assert.match(rootRule, /--scroll-tail:\s*70vh;/, 'The scroll tail stays at 70vh');
+
+	const stepHeights = [...storyCss.matchAll(/\.story-step\s*\{([^}]*)\}/g)]
+		.map((rule) => rule[1].match(/min-height:\s*([^;]+);/)?.[1].trim())
+		.filter(Boolean);
+	assert.ok(stepHeights.length >= 2, 'The base and short-landscape rules set the step height');
+	for (const height of stepHeights) assert.equal(height, 'var(--story-step-height)');
+	assert.match(storyCss, /\.story-steps\s*\{[^}]*grid-auto-rows:\s*1fr;/, 'Steps stay equal height');
+});
