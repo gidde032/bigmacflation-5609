@@ -176,8 +176,8 @@ export const NOTES: { id: number; parts: NotePart[] }[] = [
 	{
 		id: 2,
 		parts: [
-			'International Monetary Fund, "Structural Barriers to Wage Income Growth in Japan," Selected Issues Paper no. 2023/031 (Washington, DC: IMF, 2023), ',
-			{ url: 'https://www.imf.org/-/media/files/publications/selected-issues-papers/2023/english/sipea2023031.pdf' },
+			'Rui Xu and Kaustubh Chahande, "Structural Barriers to Wage Income Growth in Japan," IMF Selected Issues Paper SIP/2023/031 (Washington, DC: International Monetary Fund, 2023), ',
+			{ url: 'https://doi.org/10.5089/9798400241734.018' },
 			'.'
 		]
 	},
@@ -186,7 +186,7 @@ export const NOTES: { id: number; parts: NotePart[] }[] = [
 		parts: [
 			`Rocky Swift, "McDonald's Japan Hikes Prices for 3rd Time in 10 Months on Surging Costs," `,
 			{ em: 'Reuters' },
-			', January 6, 2023, ',
+			', January 6, 2023, via Investing.com, ',
 			{ url: 'https://m.investing.com/news/stock-market-news/mcdonalds-japan-hikes-prices-for-3rd-time-in-10-months-on-surging-costs-2974368' },
 			'.'
 		]
@@ -194,7 +194,7 @@ export const NOTES: { id: number; parts: NotePart[] }[] = [
 	{
 		id: 4,
 		parts: [
-			'OECD, ',
+			'OECD, "Executive Summary," in ',
 			{ em: 'OECD Economic Surveys: Indonesia 2024' },
 			' (Paris: OECD Publishing, 2024), ',
 			{ url: 'https://www.oecd.org/en/publications/2024/11/oecd-economic-surveys-indonesia-2024_e3ab8960/full-report/executive-summary_5a63192f.html' },

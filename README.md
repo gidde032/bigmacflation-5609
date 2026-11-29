@@ -30,7 +30,7 @@ The affordability map measures how many Big Macs one day of GDP per capita buys 
 
 ## Adding a chart
 
-The three charts—`BumpChart`, `AffordabilityMap`, and `InflationComparison`—each have their own `.chart-region` in `src/routes/+page.svelte`. Add new chart components under `src/lib/components` and keep pure logic in `src/lib/*.ts`. Put browser-served assets or data under `static` and reference them using SvelteKit's `base` path when building URLs.
+The three charts each have their own `.chart-region` in `src/routes/+page.svelte`. The price and inflation regions hold `BumpChart` and `InflationComparison`. The affordability region holds `AffordabilityStory`, which renders `AffordabilityMap`. Add new chart components under `src/lib/components` and keep pure logic in `src/lib/*.ts`. Put browser-served assets or data under `static` and reference them using SvelteKit's `base` path when building URLs.
 
 ## Scrollytelling with `Scroll.svelte`
 
