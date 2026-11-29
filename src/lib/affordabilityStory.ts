@@ -69,7 +69,7 @@ export const CALLOUTS: Record<string, Callout> = {
 };
 
 // One row per stage. Between neighbouring rows exactly one of reveal, camera, or controls changes;
-// callouts enter only after that change finishes.
+// callouts enter only after that change finishes. planTransition keeps skips sequential too.
 export const STAGES: Record<`${StoryStepNumber}${StoryStage}`, StageView> = {
 	'1a': { reveal: [], camera: null, callouts: [], controls: false },
 	'1b': { reveal: [], camera: null, callouts: [], controls: false },
@@ -258,19 +258,52 @@ export function changedChannels(previous: StageView, next: StageView) {
 }
 
 export type TransitionPlan = {
-	/** Wait for leaving callouts before the stage's main change. */
-	mainDelay: number;
-	/** Entering callouts wait for the main change to finish. */
+	/** When changed fills start (after leaving callouts or controls). */
+	fillDelay: number;
+	/** When the camera starts (after the fills). */
+	cameraDelay: number;
+	/** When entering controls start (after the camera). */
+	controlsDelay: number;
+	/** When entering callouts start (last). */
 	calloutDelay: number;
 };
 
-/** Sequence one stage change: exits first, then the main change, then entering callouts. */
-export function planTransition(previous: StageView | null, next: StageView, reducedMotion = false): TransitionPlan {
-	if (reducedMotion || previous === null) return { mainDelay: 0, calloutDelay: 0 };
+export type HiddenChanges = {
+	/** The camera moves although the views agree (the reader zoomed in explore mode). */
+	cameraMoves?: boolean;
+	/** Fills change although the views agree (the reader picked other years in explore mode). */
+	fillChanges?: boolean;
+};
+
+export const CONTROLS_MS = 200;
+const NO_DELAY: TransitionPlan = { fillDelay: 0, cameraDelay: 0, controlsDelay: 0, calloutDelay: 0 };
+
+/**
+ * Sequence a stage change so only one thing moves at a time, even when the reader skips stages:
+ * leaving callouts and controls, then fills, then the camera, then entering controls and callouts.
+ */
+export function planTransition(
+	previous: StageView | null,
+	next: StageView,
+	reducedMotion = false,
+	hidden: HiddenChanges = {}
+): TransitionPlan {
+	if (reducedMotion || previous === null) return NO_DELAY;
 	const changes = changedChannels(previous, next);
-	const mainDelay = changes.calloutsExit ? CALLOUT_OUT_MS : 0;
-	const mainDuration = changes.camera ? CAMERA_MS : 0;
-	return { mainDelay, calloutDelay: mainDelay + mainDuration };
+	const controlsLeave = previous.controls && !next.controls;
+	let time = changes.calloutsExit || controlsLeave ? Math.max(CALLOUT_OUT_MS, CONTROLS_MS) : 0;
+
+	const fillDelay = time;
+	if (changes.reveal || hidden.fillChanges) {
+		const adds = next.reveal.some((group) => !previous.reveal.includes(group)) || hidden.fillChanges;
+		if (next.controls) time += EXPLORE_FILL_MS;
+		else time += adds ? FILL_MS + STAGGER_MS : FILL_MS;
+	}
+
+	const cameraDelay = time;
+	if (changes.camera || hidden.cameraMoves) time += CAMERA_MS;
+
+	return { fillDelay, cameraDelay, controlsDelay: time, calloutDelay: time };
 }
 
 export type ChangeEntity = { name: string; change: number | undefined };

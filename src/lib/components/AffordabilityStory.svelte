@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import Scroll from './Scroll.svelte';
 	import AffordabilityMap from './AffordabilityMap.svelte';
 	import {
@@ -21,11 +22,16 @@
 		unlocked ? UNLOCK_ANNOUNCEMENT : STORY_STEPS[storyState.step - 1].announce
 	);
 
-	function skipToExplore(event: MouseEvent) {
+	async function skipToExplore(event: MouseEvent) {
 		if (!scroller) return;
 		event.preventDefault();
 		scroller.scrollToProgress(94);
-		document.getElementById('affordability-step-5-heading')?.focus({ preventScroll: true });
+		progress = 94;
+		await tick();
+		// Land on the unlocked controls; the step 5 heading is the fallback.
+		const target =
+			document.getElementById('affordability-start') ?? document.getElementById('affordability-step-5-heading');
+		target?.focus({ preventScroll: true });
 	}
 </script>
 

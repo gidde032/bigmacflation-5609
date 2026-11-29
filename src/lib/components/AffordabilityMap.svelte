@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { base } from '$app/paths';
 	import * as d3 from 'd3';
@@ -14,8 +14,10 @@
 		CALLOUT_OUT_MS,
 		CALLOUT_STAGGER_MS,
 		CAMERA_MS,
+		CONTROLS_MS,
 		EXPLORE_FILL_MS,
 		FILL_MS,
+		STAGES,
 		STORY_END,
 		STORY_START,
 		groupOf,
@@ -252,11 +254,23 @@
 	let shownEnd = $derived(storyMode ? STORY_END : endYear);
 	let view = $derived<StageView | null>(storyStep ? stageView(storyStep) : null);
 
-	// Plan each stage change: leaving callouts fade first, then the one main change, then new callouts.
+	// Explore mode behaves like stage 5b: everything revealed, world camera, controls shown.
+	let plannedView = $derived(view ?? STAGES['5b']);
+
+	// Plan each change so one thing moves at a time, even when the reader skips stages:
+	// leaving callouts/controls, then fills, then the camera, then entering controls/callouts.
+	// `previousView` is the view of the last plan; the camera effect reads `plan` on every change.
 	let previousView: StageView | null = null;
 	let plan = $derived.by(() => {
-		const next = view;
-		const result = next ? planTransition(previousView, next, reducedMotion) : { mainDelay: 0, calloutDelay: 0 };
+		const next = plannedView;
+		// Read the explore years every time: a year change re-plans to zero delays.
+		const ownYears = startYear !== STORY_START || endYear !== STORY_END;
+		const fromExplore = previousView?.controls === true && !next.controls;
+		const hidden = {
+			fillChanges: fromExplore && ownYears,
+			cameraMoves: fromExplore && untrack(() => zoomTransform.k !== 1 || zoomTransform.x !== 0 || zoomTransform.y !== 0)
+		};
+		const result = planTransition(previousView, next, reducedMotion, hidden);
 		previousView = next;
 		return result;
 	});
@@ -264,19 +278,19 @@
 	// Camera (View Transformation): one d3 zoom transition per stage change.
 	let lastCamera: string | undefined;
 	$effect(() => {
+		const { cameraDelay } = plan;
 		if (!zoomReady) return;
+		const motion = { duration: CAMERA_MS, delay: cameraDelay, ease: d3.easeCubicInOut };
 		if (!view) {
 			// Unlocking always starts from the world view, even if the reader skipped stage 5a.
-			if (lastCamera !== undefined && lastCamera !== 'null') {
-				transitionTo(d3.zoomIdentity, { duration: CAMERA_MS, delay: CALLOUT_OUT_MS, ease: d3.easeCubicInOut });
-			}
+			if (lastCamera !== undefined && lastCamera !== 'null') transitionTo(d3.zoomIdentity, motion);
 			lastCamera = undefined;
 			return;
 		}
 		const key = JSON.stringify(view.camera);
 		if (key === lastCamera) return;
 		lastCamera = key;
-		transitionTo(cameraTransform(view.camera), { duration: CAMERA_MS, delay: plan.mainDelay, ease: d3.easeCubicInOut });
+		transitionTo(cameraTransform(view.camera), motion);
 	});
 
 	let validRange = $derived(shownStart < shownEnd);
@@ -341,20 +355,24 @@
 		return isRevealed(entity) ? entityColor(entity) : neutral;
 	}
 
-	/** Stagger delay (ms) for a revealed place: rank / (n − 1) × 800 ms, after any leaving callouts. */
+	/**
+	 * Fill delay (ms): wait for leaving elements, then in the story stagger revealed places by
+	 * rank / (n − 1) × 800 ms. Explore mode has no stagger; plain year changes have no delay.
+	 */
 	function fillDelay(entity: Entity): number {
-		if (!view || reducedMotion || !isRevealed(entity)) return 0;
+		if (reducedMotion) return 0;
+		if (!view || !isRevealed(entity)) return plan.fillDelay;
 		const group = groupOf(entityChange(entity));
 		const ranks = group ? revealRanks.get(group) : undefined;
 		const rank = ranks?.get(entity.name);
-		if (!ranks || rank === undefined) return 0;
-		return plan.mainDelay + revealDelay(rank, ranks.size);
+		if (!ranks || rank === undefined) return plan.fillDelay;
+		return plan.fillDelay + revealDelay(rank, ranks.size);
 	}
 
 	let fillDuration = $derived(reducedMotion ? 0 : storyMode ? FILL_MS : EXPLORE_FILL_MS);
 	let calloutDuration = $derived(reducedMotion ? 0 : CALLOUT_IN_MS);
 	let calloutOutDuration = $derived(reducedMotion ? 0 : CALLOUT_OUT_MS);
-	let controlsDuration = $derived(reducedMotion ? 0 : 200);
+	let controlsDuration = $derived(reducedMotion ? 0 : CONTROLS_MS);
 
 	// Annotations: callouts for the current stage, placed in screen space over the zoomed map.
 	let callouts = $derived(
@@ -498,7 +516,11 @@
 			<h3 id="affordability-chart-title">How many Big Macs a day of GDP per capita buys</h3>
 		</div>
 		{#if !storyMode}
-		<div class="map-controls" role="group" aria-label="Choose map years" transition:fade={{ duration: controlsDuration }}>
+		<div class="map-controls" role="group"
+			aria-label="Choose map years"
+			in:fade={{ duration: controlsDuration, delay: plan.controlsDelay }}
+			out:fade={{ duration: controlsDuration }}
+		>
 			<div class="map-control">
 				<label for="affordability-start">Start year</label>
 				<select id="affordability-start" bind:value={startYear}>
@@ -521,7 +543,11 @@
 
 	<div class="map-stage" bind:this={stage}>
 		{#if !storyMode}
-			<div class="map-zoom-controls" transition:fade={{ duration: controlsDuration }}>
+			<div
+				class="map-zoom-controls"
+				in:fade={{ duration: controlsDuration, delay: plan.controlsDelay }}
+				out:fade={{ duration: controlsDuration }}
+			>
 				<button type="button" onclick={() => focusRegion([15, 52], 4.5)}>Europe</button>
 				<button type="button" onclick={() => focusRegion([112, 24], 3.8)}>East Asia</button>
 				<button type="button" onclick={() => adjustZoom(1.5)}>Zoom in</button>
@@ -879,17 +905,12 @@
 	}
 
 	/* Update (elements stay in the DOM): fills change through CSS transitions. Story reveals get
-	   per-shape delays; explore mode uses a short duration and no delay. */
+	   per-shape delays; explore mode uses a short duration and no stagger. */
 	.country-shape,
 	.map-marker circle {
 		transition-property: fill;
 		transition-duration: var(--fill-duration, 150ms);
 		transition-timing-function: ease;
-	}
-
-	.affordability-frame:not(.story-mode) .country-shape,
-	.affordability-frame:not(.story-mode) .map-marker circle {
-		transition-delay: 0ms !important;
 	}
 
 	.map-canvas {

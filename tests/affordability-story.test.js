@@ -20,6 +20,10 @@ const {
 	STORY_STEPS,
 	NOTES,
 	CALLOUTS,
+	STAGES,
+	FILL_MS,
+	STAGGER_MS,
+	CAMERA_MS,
 	affordabilityRanking,
 	bodyText,
 	changedChannels,
@@ -107,14 +111,58 @@ test('each stage change moves one channel; callouts only follow it', () => {
 		assert.ok(main === 1 || changes.calloutsEnter, label + ' changes nothing');
 
 		const plan = planTransition(previous, next);
-		if (changes.calloutsExit) assert.ok(plan.mainDelay > 0, label + ' must wait for leaving callouts');
+		if (changes.calloutsExit) assert.ok(plan.fillDelay >= 200 && plan.cameraDelay >= 200, label + ' must wait for leaving callouts');
 		if (changes.calloutsEnter && changes.camera) {
-			assert.ok(plan.calloutDelay >= plan.mainDelay + 750, label + ' callouts must wait for the camera');
+			assert.ok(plan.calloutDelay >= plan.cameraDelay + 750, label + ' callouts must wait for the camera');
 		}
-		assert.deepEqual(planTransition(previous, next, true), { mainDelay: 0, calloutDelay: 0 });
+		assert.deepEqual(planTransition(previous, next, true), {
+			fillDelay: 0,
+			cameraDelay: 0,
+			controlsDelay: 0,
+			calloutDelay: 0
+		});
 	}
 	assert.equal(stageView({ step: 5, stage: 'b' }).controls, true);
 	for (const state of STAGE_SEQUENCE.slice(0, -1)) assert.equal(stageView(state).controls, false);
+});
+
+test('skips and reversals stay sequential: exits, then fills, then camera, then entries', () => {
+	const views = Object.entries(STAGES);
+	for (const [fromKey, previous] of views) {
+		for (const [toKey, next] of views) {
+			if (fromKey === toKey) continue;
+			const label = fromKey + ' → ' + toKey;
+			const changes = changedChannels(previous, next);
+			const plan = planTransition(previous, next);
+			const leaving = changes.calloutsExit || (previous.controls && !next.controls);
+			// Unlocking uses the short explore-mode fill; story stages use the 400 ms fill.
+			const fillEnd = plan.fillDelay + (changes.reveal ? (next.controls ? 150 : FILL_MS) : 0);
+			const cameraEnd = plan.cameraDelay + (changes.camera ? CAMERA_MS : 0);
+			if (leaving) assert.ok(plan.fillDelay >= 200, label + ': fills wait for leaving elements');
+			if (changes.reveal && changes.camera) {
+				assert.ok(plan.cameraDelay >= fillEnd, label + ': camera waits for the fills');
+			}
+			if (changes.calloutsEnter) {
+				assert.ok(plan.calloutDelay >= Math.max(fillEnd, cameraEnd), label + ': callouts enter last');
+			}
+			if (next.controls && !previous.controls) {
+				assert.ok(plan.controlsDelay >= Math.max(plan.fillDelay, cameraEnd), label + ': controls unlock last');
+			}
+		}
+	}
+	// Scrolling up from 3a to 2b hides the harder places before the China callout enters.
+	const back = planTransition(STAGES['3a'], STAGES['2b']);
+	assert.ok(back.calloutDelay >= FILL_MS);
+	// A full skip 1a → 3b reveals with the stagger before the camera moves.
+	const skip = planTransition(STAGES['1a'], STAGES['3b']);
+	assert.equal(skip.cameraDelay, FILL_MS + STAGGER_MS);
+	assert.equal(skip.calloutDelay, FILL_MS + STAGGER_MS + CAMERA_MS);
+	// Relocking from explore after the reader changed years and zoomed: controls leave, fills, then camera.
+	const relock = planTransition(STAGES['5b'], STAGES['5a'], false, { fillChanges: true, cameraMoves: true });
+	assert.ok(relock.fillDelay >= 200);
+	assert.ok(relock.cameraDelay >= relock.fillDelay + FILL_MS);
+	// Explore year changes re-plan to zero delays.
+	assert.equal(planTransition(STAGES['5b'], STAGES['5b']).fillDelay, 0);
 });
 
 test('revealOrder ranks by |log2(change)| ascending with name tie-breaks', () => {
