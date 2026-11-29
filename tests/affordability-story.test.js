@@ -1,0 +1,228 @@
+// @ts-nocheck
+// Dependency-free tests for src/lib/affordabilityStory.ts. TypeScript (already a dev dependency)
+// strips the types so the module runs on every supported Node version.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import ts from 'typescript';
+
+const root = process.cwd();
+const source = readFileSync(resolve(root, 'src/lib/affordabilityStory.ts'), 'utf8');
+const { outputText } = ts.transpileModule(source, {
+	compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
+});
+const story = await import('data:text/javascript,' + encodeURIComponent(outputText));
+const {
+	STAGE_SEQUENCE,
+	STEP_STARTS,
+	STAGE_B_STARTS,
+	STORY_STEPS,
+	NOTES,
+	CALLOUTS,
+	affordabilityRanking,
+	bodyText,
+	changedChannels,
+	planTransition,
+	revealDelay,
+	revealOrder,
+	stageView,
+	stepFromProgress
+} = story;
+
+function parseCsv(path) {
+	const [header, ...lines] = readFileSync(resolve(root, path), 'utf8').trim().split(/\r?\n/);
+	const columns = header.split(',');
+	return lines.map((line) => {
+		const values = line.split(',');
+		const row = Object.fromEntries(columns.map((column, index) => [column, values[index]]));
+		return {
+			...row,
+			date: Number(row.date),
+			local_price: Number(row.local_price),
+			GDP_local: Number(row.GDP_local)
+		};
+	});
+}
+
+const rows = parseCsv('bigmac_clean.csv');
+const perDay = (row) => row.GDP_local / 365 / row.local_price;
+const ranking = affordabilityRanking(rows, 2004, 2024);
+const byName = new Map(ranking.map((item) => [item.name, item]));
+const rowFor = (name, year) => rows.find((row) => row.name === name && row.date === year);
+const fixed = (value, digits) => value.toFixed(digits);
+const signedPercent = (ratio) => {
+	const value = Math.round((ratio - 1) * 100);
+	return (value < 0 ? '−' : '+') + Math.abs(value) + '%';
+};
+const stepCopy = (step) => bodyText(STORY_STEPS[step - 1].body);
+
+test('stepFromProgress maps every threshold boundary and clamps out-of-range values', () => {
+	const cases = [
+		[-25, 1, 'a'],
+		[0, 1, 'a'],
+		[19.999, 1, 'a'],
+		[100, 5, 'b'],
+		[140, 5, 'b'],
+		[Number.NaN, 1, 'a']
+	];
+	for (const [step, start] of Object.entries(STEP_STARTS)) {
+		if (start > 0) cases.push([start - 0.001, Number(step) - 1, Number(step) - 1 === 1 ? 'a' : 'b']);
+		cases.push([start, Number(step), 'a']);
+	}
+	for (const [step, start] of Object.entries(STAGE_B_STARTS)) {
+		cases.push([start - 0.001, Number(step), 'a']);
+		cases.push([start, Number(step), 'b']);
+	}
+	for (const [progress, step, stage] of cases) {
+		assert.deepEqual(stepFromProgress(progress), { step, stage }, 'progress ' + progress);
+	}
+});
+
+test('stepFromProgress walks the stage sequence in order and back', () => {
+	const seen = [];
+	for (let progress = 0; progress <= 100; progress += 0.5) {
+		const state = stepFromProgress(progress);
+		const key = state.step + state.stage;
+		if (seen.at(-1) !== key) seen.push(key);
+	}
+	assert.deepEqual(seen, STAGE_SEQUENCE.map((state) => state.step + state.stage));
+	const reversed = [];
+	for (let progress = 100; progress >= 0; progress -= 0.5) {
+		const state = stepFromProgress(progress);
+		const key = state.step + state.stage;
+		if (reversed.at(-1) !== key) reversed.push(key);
+	}
+	assert.deepEqual(reversed, [...seen].reverse());
+});
+
+test('each stage change moves one channel; callouts only follow it', () => {
+	for (let index = 1; index < STAGE_SEQUENCE.length; index += 1) {
+		const previous = stageView(STAGE_SEQUENCE[index - 1]);
+		const next = stageView(STAGE_SEQUENCE[index]);
+		const changes = changedChannels(previous, next);
+		const main = [changes.reveal, changes.camera, changes.controls].filter(Boolean).length;
+		const label = JSON.stringify(STAGE_SEQUENCE[index]);
+		assert.ok(main <= 1, label + ' changes more than one of reveal, camera, controls');
+		assert.ok(main === 1 || changes.calloutsEnter, label + ' changes nothing');
+
+		const plan = planTransition(previous, next);
+		if (changes.calloutsExit) assert.ok(plan.mainDelay > 0, label + ' must wait for leaving callouts');
+		if (changes.calloutsEnter && changes.camera) {
+			assert.ok(plan.calloutDelay >= plan.mainDelay + 750, label + ' callouts must wait for the camera');
+		}
+		assert.deepEqual(planTransition(previous, next, true), { mainDelay: 0, calloutDelay: 0 });
+	}
+	assert.equal(stageView({ step: 5, stage: 'b' }).controls, true);
+	for (const state of STAGE_SEQUENCE.slice(0, -1)) assert.equal(stageView(state).controls, false);
+});
+
+test('revealOrder ranks by |log2(change)| ascending with name tie-breaks', () => {
+	const entities = [
+		{ name: 'Big gain', change: 4 },
+		{ name: 'Small gain', change: 1.1 },
+		{ name: 'Beta', change: 2 },
+		{ name: 'Alpha', change: 2 },
+		{ name: 'Loss', change: 0.5 },
+		{ name: 'Tiny loss', change: 0.9 },
+		{ name: 'No data', change: undefined },
+		{ name: 'Flat', change: 1 }
+	];
+	assert.deepEqual([...revealOrder(entities, 'easier').entries()], [
+		['Small gain', 0],
+		['Alpha', 1],
+		['Beta', 2],
+		['Big gain', 3]
+	]);
+	assert.deepEqual([...revealOrder(entities, 'harder').entries()], [
+		['Tiny loss', 0],
+		['Loss', 1]
+	]);
+	// A halving and a doubling have the same size; the tie breaks by name across groups too.
+	const mirrored = revealOrder([{ name: 'B', change: 0.5 }, { name: 'A', change: 0.5 }], 'harder');
+	assert.deepEqual([...mirrored.keys()], ['A', 'B']);
+	assert.equal(revealDelay(0, 4), 0);
+	assert.equal(revealDelay(3, 4), 800);
+	assert.equal(revealDelay(0, 1), 0);
+});
+
+test('story copy matches bigmac_clean.csv for 2004 → 2024 at the displayed precision', () => {
+	assert.equal(ranking.length, 37, 'places with both years');
+	const easier = ranking.filter((item) => item.change > 1);
+	const harder = ranking.filter((item) => item.change < 1);
+	assert.equal(easier.length, 25);
+	assert.equal(harder.length, 12);
+	assert.ok(stepCopy(2).includes('In 25 of 37 places'));
+
+	const china = byName.get('China');
+	assert.equal(fixed(china.start, 1), '2.8');
+	assert.equal(fixed(china.end, 1), '10.0');
+	assert.equal(signedPercent(china.change), '+251%');
+	assert.equal(fixed(china.change, 1), '3.5');
+	const chinaStart = rowFor('China', 2004);
+	const chinaEnd = rowFor('China', 2024);
+	assert.equal(fixed(chinaEnd.GDP_local / chinaStart.GDP_local, 1), '8.5');
+	assert.equal(fixed(chinaEnd.local_price / chinaStart.local_price, 1), '2.4');
+	assert.ok(stepCopy(2).includes('2.8 Big Macs in 2004 and 10.0 in 2024, 3.5 times as many'));
+	assert.ok(stepCopy(2).includes('grew 8.5 times') && stepCopy(2).includes('2.4x growth'));
+	assert.equal(CALLOUTS.china.text, 'China ×3.5');
+
+	const japan = byName.get('Japan');
+	assert.equal(fixed(japan.start, 1), '43.4');
+	assert.equal(fixed(japan.end, 1), '29.2');
+	assert.equal(signedPercent(japan.change), '−33%');
+	assert.equal(signedPercent(rowFor('Japan', 2024).local_price / rowFor('Japan', 2004).local_price), '+77%');
+	assert.equal(signedPercent(rowFor('Japan', 2024).GDP_local / rowFor('Japan', 2004).GDP_local), '+19%');
+	const asiaPacific = ranking.filter((item) => item.region === 'Asia-Pacific');
+	assert.equal(asiaPacific.at(-1).name, 'Japan', 'largest drop among Asia-Pacific');
+	assert.ok(stepCopy(3).includes('Japan fell 33%, the largest drop in Asia-Pacific'));
+	assert.ok(stepCopy(3).includes('menu price rose 77%') && stepCopy(3).includes('rose only 19%'));
+
+	const taiwan = byName.get('Taiwan');
+	assert.equal(signedPercent(taiwan.change), '+108%');
+	assert.equal(rowFor('Taiwan', 2004).local_price, 75);
+	assert.equal(rowFor('Taiwan', 2024).local_price, 75);
+	assert.ok(stepCopy(3).includes('NT$75 for 20 years') && stepCopy(3).includes('affordability rose 108%'));
+	assert.equal(signedPercent(byName.get('South Korea').change), '+50%');
+	assert.ok(stepCopy(3).includes('South Korea rose 50%'));
+
+	const indonesia = byName.get('Indonesia');
+	assert.equal(fixed(indonesia.start, 1), '1.7');
+	assert.equal(fixed(indonesia.end, 1), '5.3');
+	assert.equal(signedPercent(indonesia.change), '+204%');
+	assert.ok(stepCopy(4).includes('1.7 Big Macs in 2004 and 5.3 in 2024, an increase of 204%'));
+
+	const expected = {
+		Philippines: '+59%',
+		Singapore: '+39%',
+		Malaysia: '+17%',
+		Thailand: '+13%',
+		'New Zealand': '+18%',
+		Australia: '−2%'
+	};
+	for (const [name, text] of Object.entries(expected)) {
+		assert.equal(signedPercent(byName.get(name).change), text, name);
+	}
+	assert.ok(stepCopy(4).includes('The Philippines (+59%), Singapore (+39%), Malaysia (+17%), and Thailand (+13%)'));
+	assert.ok(stepCopy(4).includes('New Zealand rose 18%') && stepCopy(4).includes('(−2%)'));
+
+	const calloutText = Object.fromEntries(Object.values(CALLOUTS).map((callout) => [callout.id, callout.text]));
+	assert.deepEqual(calloutText, {
+		china: 'China ×3.5',
+		taiwan: 'Taiwan +108%',
+		'south-korea': 'South Korea +50%',
+		japan: 'Japan −33%',
+		indonesia: 'Indonesia +204%'
+	});
+	// The ranking helper must agree with a direct recomputation.
+	assert.equal(byName.get('China').end, perDay(chinaEnd));
+	assert.equal(ranking[0].rank, 1);
+});
+
+test('every note is referenced once, in order', () => {
+	const references = STORY_STEPS.flatMap((step) =>
+		step.body.filter((part) => typeof part !== 'string').map((part) => part.note)
+	);
+	assert.deepEqual(references, NOTES.map((note) => note.id));
+	assert.deepEqual(references, [1, 2, 3, 4]);
+});
