@@ -63,7 +63,7 @@ export const CAMERAS = {
 export const CALLOUTS: Record<string, Callout> = {
 	china: { id: 'china', text: 'China ×3.5', coordinates: [104, 35], dx: 34, dy: -34, anchor: 'start' },
 	taiwan: { id: 'taiwan', text: 'Taiwan +108%', coordinates: [120.9, 23.7], dx: -30, dy: 22, anchor: 'end' },
-	'south-korea': { id: 'south-korea', text: 'South Korea +50%', coordinates: [127.8, 36.4], dx: -34, dy: -26, anchor: 'end' },
+	'south-korea': { id: 'south-korea', text: 'South Korea +50%', coordinates: [127.8, 36.4], dx: -22, dy: -30, anchor: 'end' },
 	japan: { id: 'japan', text: 'Japan −33%', coordinates: [138.3, 36.4], dx: 26, dy: 28, anchor: 'start' },
 	indonesia: { id: 'indonesia', text: 'Indonesia +204%', coordinates: [113.5, -1.5], dx: -26, dy: 40, anchor: 'end' }
 };

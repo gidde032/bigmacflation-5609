@@ -266,6 +266,10 @@
 	$effect(() => {
 		if (!zoomReady) return;
 		if (!view) {
+			// Unlocking always starts from the world view, even if the reader skipped stage 5a.
+			if (lastCamera !== undefined && lastCamera !== 'null') {
+				transitionTo(d3.zoomIdentity, { duration: CAMERA_MS, delay: CALLOUT_OUT_MS, ease: d3.easeCubicInOut });
+			}
 			lastCamera = undefined;
 			return;
 		}
@@ -890,7 +894,7 @@
 
 	.map-canvas {
 		position: relative;
-		width: min(100%, calc((100svh - 15rem) * 720 / 352));
+		width: min(100%, calc((100svh - 10rem) * 720 / 352));
 		min-width: min(100%, 16rem);
 		margin-inline: auto;
 		overflow: hidden;
@@ -1087,7 +1091,6 @@
 		margin: 0;
 		color: #55554d;
 		font-size: 0.65rem;
-		white-space: nowrap;
 	}
 
 	.marker-legend span {
@@ -1183,10 +1186,6 @@
 			grid-template-columns: 1fr;
 			gap: 8px;
 			padding-inline: 14px;
-		}
-
-		.marker-legend {
-			white-space: normal;
 		}
 
 		.map-foot,

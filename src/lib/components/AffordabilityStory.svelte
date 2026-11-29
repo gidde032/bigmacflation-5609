@@ -49,7 +49,11 @@
 					id="affordability-step-{item.step}"
 					aria-current={storyState.step === item.step ? 'step' : undefined}
 				>
-					<div class="story-card" class:active={storyState.step === item.step}>
+					<div
+						class="story-card"
+						class:active={storyState.step === item.step}
+						class:resting={item.step === 5 && unlocked}
+					>
 						<p class="step-count">Step {item.step} of {STORY_STEPS.length}</p>
 						<h3 id="affordability-step-{item.step}-heading" tabindex="-1">{item.heading}</h3>
 						<p class="step-body">
@@ -99,6 +103,8 @@
 <style>
 	.affordability-story {
 		--story-viz-top: 5.5rem;
+		/* Keep the unlocked map pinned after step 5 so readers can explore it. */
+		--scroll-tail: 70vh;
 		min-width: 0;
 	}
 
@@ -251,11 +257,26 @@
 			bottom: 0.75rem;
 			padding: 0.8rem 0.95rem 0.9rem;
 			box-shadow: 0 6px 22px rgb(57 43 35 / 22%);
+			transition: opacity 200ms ease;
+		}
+
+		/* Only the active card shows over the map, so a leaving card never covers map labels.
+		   At unlock the last card steps aside for exploring. Focused cards stay visible. */
+		.story-card:not(.active):not(:focus-within),
+		.story-card.resting:not(:focus-within) {
+			opacity: 0;
+			pointer-events: none;
 		}
 
 		.step-body {
 			font-size: 0.82rem;
 			line-height: 1.5;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.story-card {
+			transition: none;
 		}
 	}
 

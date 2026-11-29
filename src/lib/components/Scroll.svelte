@@ -9,6 +9,9 @@
 	progress: percentage (0–100) of the story column that has scrolled past the reading line.
 	The reading line is the middle of the viewport, or 80% of its height in the overlap layout.
 	margin: space in px kept between the sticky viz and the bottom of the viewport.
+
+	Optional CSS hook: set --scroll-tail (for example 60vh) on an ancestor to keep the viz pinned for
+	that much extra scrolling after the last step, so readers can explore it. Progress ignores the tail.
 -->
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
@@ -117,7 +120,8 @@
 	.scroll {
 		display: grid;
 		grid-template-columns: minmax(0, var(--story-width)) minmax(0, var(--viz-width));
-		gap: var(--gap);
+		grid-template-rows: auto var(--scroll-tail, 0px);
+		column-gap: var(--gap);
 	}
 
 	.story {
@@ -130,7 +134,7 @@
 		position: sticky;
 		top: var(--viz-top);
 		grid-column: 2;
-		grid-row: 1;
+		grid-row: 1 / span 2;
 		align-self: start;
 		min-width: 0;
 		max-height: calc(100svh - var(--viz-top) - var(--margin));
@@ -154,13 +158,12 @@
 	   step cards should set pointer-events: auto and a readable background. */
 	.scroll.overlap {
 		grid-template-columns: minmax(0, 1fr);
-		gap: 0;
+		column-gap: 0;
 	}
 
 	.scroll.overlap .story,
 	.scroll.overlap .viz {
 		grid-column: 1;
-		grid-row: 1;
 	}
 
 	.scroll.overlap .story {
@@ -174,7 +177,7 @@
 		.scroll,
 		.scroll.viz-first {
 			grid-template-columns: minmax(0, 1fr);
-			gap: 0;
+			column-gap: 0;
 		}
 
 		.scroll .story,
@@ -182,7 +185,6 @@
 		.scroll.viz-first .story,
 		.scroll.viz-first .viz {
 			grid-column: 1;
-			grid-row: 1;
 		}
 
 		.scroll .story {
