@@ -542,3 +542,90 @@ test('README documents the dependency-free build-and-test command', () => {
 		)
 	);
 });
+
+function sectionHtml(id) {
+	const start = renderedPage.indexOf('<section');
+	const marker = renderedPage.indexOf('id="' + id + '"', start);
+	assert.notEqual(marker, -1, 'Missing section ' + id);
+	const open = renderedPage.lastIndexOf('<section', marker);
+	const close = renderedPage.indexOf('</section>', marker);
+	return renderedPage.slice(open, close);
+}
+
+function visibleText(html) {
+	return html
+		.replace(/<!--[\s\S]*?-->/g, '')
+		.replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+		.replace(/<[^>]+>/g, '')
+		.replace(/&#39;|&#x27;/g, "'")
+		.replace(/&quot;/g, '"')
+		.replace(/&amp;/g, '&')
+		.replace(/\s+/g, ' ');
+}
+
+test('the affordability story renders its steps, notes, skip link, and takeaway', () => {
+	const section = sectionHtml('affordability-map');
+	const sectionText = visibleText(section);
+	const headings = [
+		'Price does not tell the whole story.',
+		'Most places got easier, and China improved the most.',
+		'Similar drops in rank produced opposite results.',
+		'Southeast Asia gained the most after China.',
+		'Income growth mostly determines affordability.'
+	];
+	headings.forEach((heading, index) => {
+		const step = index + 1;
+		const match = section.match(
+			new RegExp('<h3[^>]*id="affordability-step-' + step + '-heading"[^>]*>([\\s\\S]*?)</h3>')
+		);
+		assert.ok(match, 'Missing heading for step ' + step);
+		assert.equal(visibleText(match[1]).trim(), heading);
+		assert.ok(ids.has('affordability-step-' + step), 'Missing step ' + step);
+	});
+
+	const skip = elements.find(
+		(element) => element.tagName === 'a' && element.attributes.href === '#affordability-step-5'
+	);
+	assert.ok(skip, 'Missing skip link to step 5');
+	assert.equal(nearestAncestor(skip, 'section')?.attributes.id, 'affordability-map');
+	assert.ok(sectionText.includes('Skip to explore the map'));
+	assert.ok(
+		section.indexOf('href="#affordability-step-5"') < section.indexOf('id="affordability-step-1"'),
+		'The skip link comes before the story steps'
+	);
+
+	assert.ok(ids.has('affordability-notes-heading'));
+	assert.ok(sectionText.includes('Notes'));
+	for (const note of [1, 2, 3, 4]) {
+		const reference = elements.find((element) => element.attributes.id === 'affordability-noteref-' + note);
+		const item = elements.find((element) => element.attributes.id === 'affordability-note-' + note);
+		assert.ok(reference && item, 'Missing note ' + note);
+		assert.equal(reference.attributes.href, '#affordability-note-' + note);
+		assert.equal(item.tagName, 'li');
+		const backLinks = descendants(item).filter(
+			(element) => element.tagName === 'a' && element.attributes.href === '#affordability-noteref-' + note
+		);
+		assert.equal(backLinks.length, 1, 'Note ' + note + ' links back to its reference');
+	}
+
+	const liveRegions = descendants(
+		elements.find((element) => element.attributes.id === 'affordability-map')
+	).filter((element) => element.attributes['aria-live'] === 'polite');
+	assert.equal(liveRegions.length, 1, 'One polite live region announces step changes');
+
+	const chartRegions = descendants(
+		elements.find((element) => element.attributes.id === 'affordability-map')
+	).filter((element) => element.attributes['data-chart-region']);
+	assert.equal(chartRegions.length, 1, 'Exactly one chart region in the affordability section');
+
+	assert.ok(!section.includes('map-interpretation'), 'The old interpretation paragraph is gone');
+	assert.ok(sectionText.includes('controls unlock at the end of the story'));
+	assert.ok(!ids.has('affordability-start'), 'Year selects stay locked in the prerendered story');
+
+	assert.ok(
+		visibleText(renderedPage).includes(
+			'One day of GDP per capita bought more Big Macs in 25 of 37 places from 2004 to 2024. China rose from 2.8 to 10.0 (+251%); Japan fell the most in Asia-Pacific (−33%).'
+		),
+		'Takeaway card 02 carries the 2004 → 2024 figures'
+	);
+});
