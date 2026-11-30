@@ -293,7 +293,7 @@
 	   tall, it scrolls inside itself as a fallback. */
 	@media (min-width: 720px) and (max-height: 560px) {
 		.affordability-story {
-			--story-viz-top: 4.75rem;
+			--story-viz-top: 5.5rem;
 		}
 
 		.story-card {
