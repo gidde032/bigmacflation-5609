@@ -17,6 +17,23 @@ export type Point = { year: number; rank: number };
 
 export type Series = { name: string; points: Point[] };
 
+let cache: { url: string; promise: Promise<Row[]> } | undefined;
+
+/** Load the cleaned CSV once per URL; the guided and explore charts share the request. */
+export function loadRows(url: string): Promise<Row[]> {
+	if (cache?.url === url) return cache.promise;
+	const promise = (d3.csv(url, d3.autoType) as unknown as Promise<Row[]>).catch((error) => {
+		if (cache?.promise === promise) cache = undefined;
+		throw error;
+	});
+	cache = { url, promise };
+	return promise;
+}
+
+export function inWindow(rows: Row[], start: number, end: number): Row[] {
+	return rows.filter((r) => r.date >= start && r.date <= end);
+}
+
 export function addDollarPrice(rows: Row[]): PricedRow[] {
 	return rows.map((r) => ({...r, dollar_price: (r.local_price / r.dollar_ex)}));
 }

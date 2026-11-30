@@ -30,7 +30,7 @@ The affordability map measures how many Big Macs one day of GDP per capita buys 
 
 ## Adding a chart
 
-The three charts each have their own `.chart-region` in `src/routes/+page.svelte`. The price and inflation regions hold `BumpChart` and `InflationComparison`. The affordability region holds `AffordabilityStory`, which renders `AffordabilityMap`. Add new chart components under `src/lib/components` and keep pure logic in `src/lib/*.ts`. Put browser-served assets or data under `static` and reference them using SvelteKit's `base` path when building URLs.
+The three charts each have their own `.chart-region` in `src/routes/+page.svelte`. The price region holds `PriceStory`, which renders `PriceGuidedChart` beside the story and `BumpChart` below it. The affordability region holds `AffordabilityStory`, which renders `AffordabilityMap`. The inflation region holds `InflationComparison`. Add new chart components under `src/lib/components` and keep pure logic in `src/lib/*.ts`. Put browser-served assets or data under `static` and reference them using SvelteKit's `base` path when building URLs.
 
 ## Scrollytelling with `Scroll.svelte`
 
@@ -50,7 +50,7 @@ Import the shared container from `$lib/components/Scroll.svelte`. It follows the
 - `margin` is the space in px between the sticky viz and the bottom of the viewport. Set `--scroll-tail` on an ancestor to keep the viz pinned after the last step.
 - Call `scrollToProgress(value)` on the component instance (`bind:this`) to jump to a point in the story.
 
-`AffordabilityStory.svelte` is a complete example.
+`AffordabilityStory.svelte` and `PriceStory.svelte` are complete examples.
 
 ## GitHub Pages
 
