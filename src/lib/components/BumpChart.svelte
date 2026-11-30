@@ -1,9 +1,19 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { base } from '$app/paths';
 	import * as d3 from 'd3';
 	import type { Row, Point, Series } from '$lib/bumpData';
-	import { addDollarPrice, filterByRegion, rankByYear, toSeries } from '$lib/bumpData';
+	import { addDollarPrice, filterByRegion, inWindow, loadRows, rankByYear, toSeries } from '$lib/bumpData';
+	import { HIGHLIGHT_COLORS, PRICE_END, PRICE_START, type FeaturedCountry } from '$lib/priceStory';
+
+	type Props = {
+		/** Countries selected on load, each with a fixed highlight colour slot. */
+		featured?: FeaturedCountry[];
+	};
+
+	let { featured = [] }: Props = $props();
+	// The preselection applies once, at load; the reader's picks take over after that.
+	const initialFeatured = untrack(() => featured);
 
 	const width = 720;
 	const margin = { top: 34, right: 104, bottom: 14, left: 104 };
@@ -11,28 +21,19 @@
 	const rowHeight = 19;
 	const minRows = 8;
 	const fullRanks = 38;
-	const chartStartYear = 2004;
-	const chartLastYear = 2026;
+	const chartStartYear = PRICE_START;
+	const chartLastYear = PRICE_END;
 	const greyLine = '#a29d90';
-	const highlightColors = [
-		'#2a78d6',
-		'#eb6834',
-		'#1baf7a',
-		'#eda100',
-		'#e87ba4',
-		'#008300',
-		'#6250d6',
-		'#e34948'
-	];
+	const highlightColors = HIGHLIGHT_COLORS;
 
 	let rows = $state<Row[]>([]);
 	let selectedRegion = $state('All');
-	let highlighted = $state(new Set<string>());
+	let highlighted = $state(new Set<string>(initialFeatured.map((f) => f.name)));
 
 	onMount(async () => {
 		try {
-			const data = (await d3.csv(base + '/data/bigmac_clean.csv', d3.autoType)) as unknown as Row[];
-			rows = data.filter((r) => r.date >= chartStartYear && r.date <= chartLastYear);
+			const data = await loadRows(base + '/data/bigmac_clean.csv');
+			rows = inWindow(data, chartStartYear, chartLastYear);
 		} catch (error) {
 			console.error('Could not load bigmac_clean.csv', error);
 		}
@@ -74,7 +75,7 @@
 			.curve(d3.curveBumpX)
 	);
 
-	const colorSlot = new Map<string, number>();
+	const colorSlot = new Map<string, number>(initialFeatured.map((f) => [f.name, f.slot]));
 
 	let colorFull = $derived(highlighted.size >= highlightColors.length);
 
@@ -230,7 +231,7 @@
 <figure class="bump-frame" aria-labelledby="bump-chart-title">
 	<figcaption class="bump-head">
 		<div class="bump-titles">
-			<p class="bump-overline">PRICE RANKINGS · 2004–2026</p>
+			<p class="bump-overline">PRICE RANKINGS · {chartStartYear}–{chartLastYear}</p>
 			<h3 id="bump-chart-title">Where each Big Mac ranks, year by year</h3>
 		</div>
 
@@ -392,14 +393,9 @@
 	</div>
 
 	<div class="bump-foot">
-		<p class="bump-interpretation">
-			Norway, Switzerland, and Denmark were the most expensive in 2004, while Uruguay ranked
-			38th. By 2026, Switzerland led at $9.06 and Uruguay followed at $8.85; Uruguay rose 36
-			places, while South Korea (20 places), Taiwan (17), and Japan (16) fell the most.
-		</p>
 		<p>
 			Ranked by US-dollar price (local price ÷ exchange rate); 1 is the most expensive. A dot at a
-			line's end marks its last available year when data stop before 2026.
+			line's end marks its last available year when data stop before {chartLastYear}.
 		</p>
 		<p class="bump-instructions">
 			Hover a line to see that year’s rank and price; click a line or name to highlight it (up to 8);

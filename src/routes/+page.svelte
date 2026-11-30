@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { base } from '$app/paths';
 	import AffordabilityStory from '$lib/components/AffordabilityStory.svelte';
-	import BumpChart from '$lib/components/BumpChart.svelte';
 	import InflationComparison from '$lib/components/InflationComparison.svelte';
+	import PriceStory from '$lib/components/PriceStory.svelte';
+	import { PRICE_END, PRICE_START, PRICE_TAKEAWAY } from '$lib/priceStory';
 </script>
 
 <svelte:head>
@@ -44,7 +45,7 @@
 					<p class="eyebrow">
 						<span class="eyebrow-rule" aria-hidden="true"></span>
 						<span>TOP BUN · INTRODUCTION</span>
-						<span class="year-tag">2000–2026</span>
+						<span class="year-tag">{PRICE_START}–{PRICE_END}</span>
 					</p>
 					<h1 id="introduction-heading">
 						One familiar burger.<br />
@@ -196,7 +197,7 @@
 			id="price-rankings"
 			aria-labelledby="price-rankings-heading"
 		>
-			<div class="story-inner">
+			<div class="story-inner price-inner">
 				<div class="section-copy">
 					<p class="section-label">
 						<span class="chapter-number">02</span>
@@ -213,7 +214,7 @@
 				</div>
 
 				<div class="chart-region" data-chart-region="price-rankings">
-					<BumpChart />
+					<PriceStory />
 				</div>
 			</div>
 		</section>
@@ -294,7 +295,7 @@
 						<div class="takeaway-inner">
 							<span class="takeaway-icon">01</span>
 							<h3>Price</h3>
-							<p>In 2026, Switzerland tops the 2004–2026 price rankings at $9.06. Uruguay climbed 36 places from last to second, while South Korea, Taiwan, and Japan fell 16–20 places.</p>
+							<p>{PRICE_TAKEAWAY}</p>
 						</div>
 					</article>
 					<article class="takeaway-card">
@@ -335,12 +336,15 @@
 </div>
 
 <style>
-	/* Affordability section: the scrollytelling story needs the full width under the section copy. */
+	/* Price and affordability sections: the scrollytelling stories need the full width under the
+	   section copy. */
+	.price-inner,
 	.affordability-inner {
 		grid-template-columns: minmax(0, 1fr);
 		align-items: start;
 	}
 
+	.price-inner .section-copy,
 	.affordability-inner .section-copy {
 		max-width: 40rem;
 	}
