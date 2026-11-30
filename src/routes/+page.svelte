@@ -1,7 +1,8 @@
+
 <script lang="ts">
 	import { base } from '$app/paths';
 	import AffordabilityStory from '$lib/components/AffordabilityStory.svelte';
-	import InflationComparison from '$lib/components/InflationComparison.svelte';
+	import InflationStory from '$lib/components/InflationStory.svelte';
 	import PriceStory from '$lib/components/PriceStory.svelte';
 	import { PRICE_END, PRICE_START, PRICE_TAKEAWAY } from '$lib/priceStory';
 </script>
@@ -47,13 +48,16 @@
 						<span>TOP BUN · INTRODUCTION</span>
 						<span class="year-tag">{PRICE_START}–{PRICE_END}</span>
 					</p>
+
 					<h1 id="introduction-heading">
 						One familiar burger.<br />
 						<span>Many economic stories.</span>
 					</h1>
+
 					<p class="hero-lede">
 						Follow Big Mac prices across places and time, then look at what price alone leaves out.
 					</p>
+
 					<a class="primary-link" href="#price-rankings">
 						Start with the price rankings
 						<span aria-hidden="true">↓</span>
@@ -212,7 +216,6 @@
 						<p>Rankings give us an initial view as to how prices differ from country to country.</p>
 					</div>
 				</div>
-
 				<div class="chart-region" data-chart-region="price-rankings">
 					<PriceStory />
 				</div>
@@ -241,7 +244,6 @@
 						<p>Green means the measure rose and Big Macs became easier to afford; pink means harder.</p>
 					</div>
 				</div>
-
 				<div class="chart-region" data-chart-region="affordability-map">
 					<AffordabilityStory />
 				</div>
@@ -255,24 +257,33 @@
 			id="inflation-comparison"
 			aria-labelledby="inflation-comparison-heading"
 		>
-			<div class="story-inner">
+			<div class="story-inner inflation-inner">
 				<div class="section-copy">
 					<p class="section-label">
 						<span class="chapter-number">04</span>
 						<span class="chapter-word">SAUCE &amp; PICKLES</span>
 					</p>
-					<h2 id="inflation-comparison-heading">How does the menu price move against inflation?</h2>
+
+					<h2 id="inflation-comparison-heading">
+						Did Big Macs become more expensive than everything else?
+					</h2>
+
 					<p class="section-deck">
-						Compare a Big Mac price trend with a broader inflation measure over time.
+						We've compared prices and affordability. Now let's see whether Big Mac prices rose
+						faster than general inflation.
 					</p>
+
 					<div class="section-detail">
 						<span class="detail-rule" aria-hidden="true"></span>
-						<p>The chart compares Big Mac price changes after accounting for consumer price inflation.</p>
+						<p>
+							Follow the animated comparison from 2004 to 2024.
+							Then explore individual countries and their CPI trends.
+						</p>
 					</div>
 				</div>
 
 				<div class="chart-region" data-chart-region="inflation-comparison">
-					<InflationComparison />
+					<InflationStory />
 				</div>
 			</div>
 		</section>
@@ -287,7 +298,9 @@
 						<span class="chapter-word">BOTTOM BUN</span>
 					</p>
 					<h2 id="conclusions-heading">One product. More than one story.</h2>
-					<p>Price rankings, purchasing power, and inflation show three different sides of the same burger.</p>
+					<p>
+						Price rankings, purchasing power, and inflation show three different sides of the same burger.
+					</p>
 				</div>
 
 				<div class="takeaway-grid">
@@ -298,23 +311,35 @@
 							<p>{PRICE_TAKEAWAY}</p>
 						</div>
 					</article>
+
 					<article class="takeaway-card">
 						<div class="takeaway-inner">
 							<span class="takeaway-icon">02</span>
 							<h3>Purchasing power</h3>
-							<p>One day of GDP per capita bought more Big Macs in 25 of 37 places from 2004 to 2024. China rose from 2.8 to 10.0 (+251%); Japan fell the most in Asia-Pacific (−33%).</p>
+							<p>
+								One day of GDP per capita bought more Big Macs in 25 of 37 places from
+								2004 to 2024. China rose from 2.8 to 10.0 (+251%); Japan fell the most
+								in Asia-Pacific (−33%).
+							</p>
 						</div>
 					</article>
+
 					<article class="takeaway-card">
 						<div class="takeaway-inner">
 							<span class="takeaway-icon">03</span>
 							<h3>Inflation</h3>
-							<p>Big Mac prices outpaced general inflation in 29 of 34 countries from 2004 to 2024. After CPI adjustment, the price change was +38.7% in the United States, +117.8% in Uruguay, and −12.8% in Indonesia.</p>
+							<p>
+								Big Mac prices outpaced general inflation in 29 of 34 countries from
+								2004 to 2024. After CPI adjustment, the price change was +38.7% in
+								the United States, +117.8% in Uruguay, and −12.8% in Indonesia.
+							</p>
 						</div>
 					</article>
 				</div>
 
-				<p class="closing-note">SOURCES: THE ECONOMIST BIG MAC INDEX · WORLD BANK CPI · NATURAL EARTH</p>
+				<p class="closing-note">
+					SOURCES: THE ECONOMIST BIG MAC INDEX · WORLD BANK CPI · NATURAL EARTH
+				</p>
 			</div>
 		</section>
 	</main>
@@ -329,23 +354,25 @@
 				<span>Big Mac<span class="brand-light">Flation</span></span>
 			</a>
 			<span class="footer-course">CSCI 5609 · student data story</span>
-			<a class="data-link" href={base + '/data/bigmac_clean.csv'}>Download cleaned data (CSV)</a>
+			<a class="data-link" href={base + '/data/bigmac_clean.csv'}>
+				Download cleaned data (CSV)
+			</a>
 			<a class="back-to-top" href="#introduction">Back to top ↑</a>
 		</div>
 	</footer>
 </div>
 
 <style>
-	/* Price and affordability sections: the scrollytelling stories need the full width under the
-	   section copy. */
 	.price-inner,
-	.affordability-inner {
+	.affordability-inner,
+	.inflation-inner {
 		grid-template-columns: minmax(0, 1fr);
 		align-items: start;
 	}
 
 	.price-inner .section-copy,
-	.affordability-inner .section-copy {
+	.affordability-inner .section-copy,
+	.inflation-inner .section-copy {
 		max-width: 40rem;
 	}
 </style>
