@@ -17,7 +17,7 @@
 		},
 		{
 			title: 'The same region can tell different stories',
-			text: 'In Viz 1 we saw several Asia-Pacific countries fall in the rankings. In Viz 2 many became easier to afford. But their inflation results are not all the same. Look at Japan and Malaysia compared with Indonesia. Their Big Mac prices followed very different paths after accounting for inflation.'
+			text: 'In Viz 1 we saw several Asia-Pacific countries fall in the rankings. In Viz 2 many became easier to afford. But their inflation results are not all the same. Look at Japan compared with Indonesia. Their Big Mac prices followed very different paths after accounting for inflation.'
 		},
 		{
 			title: 'Big Macs often beat inflation',
@@ -45,7 +45,7 @@
 		storyWidth="0.72fr"
 		vizWidth="1.28fr"
 		gap="clamp(1.5rem, 3vw, 3rem)"
-		vizTop="5.5rem"
+		vizTop="var(--story-viz-top)"
 		margin={16}
 	>
 		<ol class="story-steps">
@@ -80,6 +80,7 @@
 
 <style>
 	.inflation-story {
+		--story-viz-top: 5.5rem;
 		min-width: 0;
 	}
 
@@ -106,13 +107,14 @@
 
 	.story-step {
 		display: flex;
-		align-items: flex-start;
+		flex-direction: column;
+		justify-content: flex-start;
 		min-height: max(120vh, 960px);
 	}
 
 	.story-card {
 		position: sticky;
-		top: max(5.5rem, calc(50vh - 8rem));
+		top: max(var(--story-viz-top), calc(50vh - 8rem));
 		box-sizing: border-box;
 		width: 100%;
 		padding: 1.2rem;
@@ -122,6 +124,7 @@
 		background: #fffdf8;
 		box-shadow: 0 4px 14px rgb(57 43 35 / 9%);
 		transition: border-color 250ms ease;
+		pointer-events: auto;
 	}
 
 	.story-card.active {
@@ -170,15 +173,26 @@
 	}
 
 	@media (max-width: 719.98px) {
+		.inflation-story {
+			--story-viz-top: 7.25rem;
+		}
+
 		.story-step {
-			align-items: flex-end;
+			justify-content: flex-end;
 		}
 
 		.story-card {
-			position: relative;
 			top: auto;
-			margin-bottom: 1rem;
+			bottom: 0.75rem;
+			max-height: calc(45svh - 1.5rem);
+			overflow-y: auto;
 			padding: 0.9rem;
+			transition: opacity 200ms ease;
+		}
+
+		.story-card:not(.active):not(:focus-within) {
+			opacity: 0;
+			pointer-events: none;
 		}
 
 		.story-card h3 {
@@ -187,6 +201,30 @@
 
 		.story-card p:last-child {
 			font-size: 0.8rem;
+		}
+	}
+
+	@media (min-width: 720px) and (max-height: 560px) {
+		.story-card {
+			top: var(--story-viz-top);
+			max-height: calc(100svh - var(--story-viz-top) - 0.75rem);
+			overflow-y: auto;
+			padding: 0.6rem 0.8rem;
+		}
+
+		.step-number {
+			margin-bottom: 0.25rem;
+			font-size: 0.58rem;
+		}
+
+		.story-card h3 {
+			margin-bottom: 0.35rem;
+			font-size: 0.92rem;
+		}
+
+		.story-card p:last-child {
+			font-size: 0.75rem;
+			line-height: 1.4;
 		}
 	}
 

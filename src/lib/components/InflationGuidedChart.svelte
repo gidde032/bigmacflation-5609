@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { flip } from 'svelte/animate';
+	import { scale } from 'svelte/transition';
 	import { base } from '$app/paths';
 	import * as d3 from 'd3';
 
@@ -45,11 +46,15 @@
 	let error = $state('');
 	let reducedMotion = $state(false);
 
-	onMount(async () => {
-		reducedMotion = window.matchMedia(
-			'(prefers-reduced-motion: reduce)'
-		).matches;
+	onMount(() => {
+		const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const onMotion = () => (reducedMotion = motionQuery.matches);
+		onMotion();
+		motionQuery.addEventListener('change', onMotion);
+		return () => motionQuery.removeEventListener('change', onMotion);
+	});
 
+	onMount(async () => {
 		try {
 			const [inflationRows, priceRows] = await Promise.all([
 				d3.csv(
@@ -279,7 +284,7 @@
 	{:else if error}
 		<p class="message">{error}</p>
 	{:else}
-		<div class="chart-body">
+		<div class="chart-body" class:with-detail={step >= 2 && step <= 4 && detailRows.length > 0}>
 
 			<div class="stage-message">
 				{#if step === 1}
@@ -381,6 +386,7 @@
 
 							<span
 								class="bar"
+								in:scale={{ duration: reducedMotion ? 0 : 850, start: 0, opacity: 1 }}
 								class:positive={row.realChange >= 0}
 								class:negative={row.realChange < 0}
 								style:left={row.realChange >= 0
@@ -512,7 +518,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 12px 16px;
+		padding: 8px 12px;
 		border-radius: 8px 8px 0 0;
 		background: #fffdf8;
 	}
@@ -532,13 +538,13 @@
 	}
 
 	.chart-body {
-		padding: 12px 14px;
+		padding: 8px 12px;
 		background: #fffdf8;
 	}
 
 	.stage-message {
-		margin-bottom: 12px;
-		padding: 12px;
+		margin-bottom: 8px;
+		padding: 8px;
 		border-left: 4px solid #c93935;
 		border-radius: 6px;
 		background: #fff1cd;
@@ -571,8 +577,8 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		margin: 12px 0;
-		padding: 10px;
+		margin: 8px 0;
+		padding: 6px;
 		border: 1px solid #efcc8e;
 		border-radius: 8px;
 		background: #fff8e8;
@@ -610,16 +616,16 @@
 		grid-template-columns: 1fr 30px 1fr;
 		align-items: center;
 		gap: 8px;
-		margin: 12px 0;
+		margin: 8px 0;
 		animation: appear 400ms ease both;
 	}
 
 	.comparison-item {
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: 2px;
 		min-width: 0;
-		padding: 10px;
+		padding: 6px;
 		border: 1px solid #e6dcc6;
 		border-radius: 8px;
 		background: #fffdf8;
@@ -631,7 +637,7 @@
 	}
 
 	.comparison-item strong {
-		font-size: 25px;
+		font-size: 21px;
 	}
 
 	.comparison-item small {
@@ -659,7 +665,7 @@
 		display: flex;
 		justify-content: space-between;
 		gap: 8px;
-		margin: 10px 0 8px;
+		margin: 6px 0;
 		color: #756e63;
 		font-size: 10px;
 	}
@@ -674,8 +680,8 @@
 		grid-template-columns: 82px minmax(0, 1fr) 57px;
 		align-items: center;
 		gap: 7px;
-		min-height: 35px;
-		padding: 4px;
+		min-height: 25px;
+		padding: 2px 4px;
 		border-bottom: 1px solid #eee5d5;
 		transition: opacity 350ms ease, background 350ms ease;
 	}
@@ -719,44 +725,35 @@
 		top: 3px;
 		height: 11px;
 		border-radius: 2px;
-		animation: grow 850ms ease-out both;
 		transition: width 500ms ease, left 500ms ease;
 	}
 
 	.positive {
 		background: #c93935;
+		transform-origin: left center;
 	}
 
 	.negative {
 		background: #218b9d;
-	}
-
-	@keyframes grow {
-		from {
-			transform: scaleX(0);
-		}
-
-		to {
-			transform: scaleX(1);
-		}
+		transform-origin: right center;
 	}
 
 	.detail {
-		margin-top: 15px;
-		padding-top: 12px;
+		margin-top: 8px;
+		padding-top: 6px;
 		border-top: 1px solid #e6dcc6;
 		animation: appear 400ms ease both;
 	}
 
 	.detail h4 {
-		margin: 0 0 8px;
+		margin: 0 0 4px;
 		font-size: 13px;
 	}
 
 	.line-key {
 		display: flex;
 		gap: 14px;
-		margin-bottom: 6px;
+		margin-bottom: 4px;
 		font-size: 11px;
 	}
 
@@ -783,7 +780,7 @@
 	svg {
 		display: block;
 		width: 100%;
-		height: auto;
+		height: clamp(5rem, calc(100svh - var(--story-viz-top, 5.5rem) - 36.5rem), 12rem);
 		background: white;
 	}
 
@@ -813,7 +810,7 @@
 	}
 
 	.line-note {
-		margin: 6px 0 0;
+		margin: 4px 0 0;
 		color: #756e63;
 		font-size: 10px;
 		line-height: 1.5;
@@ -865,7 +862,7 @@
 	}
 
 	figcaption {
-		padding: 10px 14px;
+		padding: 6px 12px;
 		border-radius: 0 0 8px 8px;
 		background: #fffdf8;
 		color: #756e63;
@@ -932,18 +929,52 @@
 		background: #e9ab42;
 	}
 
-	@media (max-width: 550px) {
+	/* Compact spotlights keep the selected bars and the line plot beside the active story card. */
+	@media (max-width: 719.98px), (max-height: 560px) {
+		.guided-chart {
+			padding: 6px;
+		}
+
 		.chart-header {
-			padding: 10px;
+			padding: 4px 8px;
+		}
+
+		.chart-header h3 {
+			font-size: 14px;
+		}
+
+		.overline,
+		.burger,
+		.stage-tag,
+		.stage-message p,
+		.annotation,
+		.comparison {
+			display: none;
 		}
 
 		.chart-body {
-			padding: 8px;
+			padding: 6px 8px;
+		}
+
+		.stage-message {
+			margin-bottom: 4px;
+			padding: 4px 6px;
+		}
+
+		.stage-message strong {
+			font-size: 11px;
+			line-height: 1.3;
 		}
 
 		.country-row {
 			grid-template-columns: 70px minmax(0, 1fr) 51px;
 			gap: 5px;
+			min-height: 22px;
+			padding: 2px;
+		}
+
+		.country-row.dim {
+			display: none;
 		}
 
 		.country-name,
@@ -951,12 +982,92 @@
 			font-size: 9px;
 		}
 
-		.comparison-item {
-			padding: 8px;
+		.detail h4 {
+			font-size: 11px;
 		}
 
-		.comparison-item strong {
-			font-size: 19px;
+		svg {
+			height: clamp(4rem, calc(55svh - var(--story-viz-top, 5.5rem) - 13rem), 8rem);
+		}
+
+		figcaption {
+			font-size: 9px;
+			line-height: 1.3;
+		}
+	}
+
+	/* On short screens, the bars and trend share the panel's height. */
+	@media (min-width: 720px) and (max-height: 760px), (max-width: 719.98px) and (max-height: 720px) {
+		.chart-body.with-detail {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			grid-template-areas:
+				'message message'
+				'spotlight spotlight'
+				'heading detail'
+				'bars detail'
+				'annotation annotation';
+			column-gap: 8px;
+		}
+
+		.stage-message {
+			grid-area: message;
+		}
+
+		.comparison,
+		.annotation {
+			grid-area: spotlight;
+		}
+
+		.annotation.big-picture {
+			grid-area: annotation;
+		}
+
+		.bar-heading {
+			grid-area: heading;
+		}
+
+		.bars {
+			grid-area: bars;
+		}
+
+		.detail {
+			grid-area: detail;
+			margin-top: 6px;
+			padding-top: 0;
+			border-top: 0;
+		}
+
+		svg {
+			height: clamp(4rem, calc(100svh - var(--story-viz-top) - 10rem), 8rem);
+		}
+
+		figcaption {
+			padding-top: 2px;
+			padding-bottom: 2px;
+		}
+	}
+
+	@media (min-width: 720px) and (max-height: 560px) {
+		.country-row.dim {
+			display: grid;
+		}
+	}
+
+	@media (max-width: 719.98px) and (max-height: 720px) {
+		.guided-chart {
+			max-height: calc(55svh - var(--story-viz-top) - 0.75rem);
+			overflow-y: auto;
+		}
+
+		svg {
+			height: 4rem;
+		}
+	}
+
+	@media (max-width: 719.98px) and (max-height: 620px) {
+		.stage-message {
+			display: none;
 		}
 	}
 
