@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { fade, fly } from 'svelte/transition';
 	import { base } from '$app/paths';
 	import * as d3 from 'd3';
 	import { feature } from 'topojson-client';
@@ -7,6 +8,37 @@
 	import type { Feature, FeatureCollection, GeoJsonProperties, Geometry } from 'geojson';
 	import type { GeometryCollection, Topology } from 'topojson-specification';
 	import { bigMacsPerDay, change, colourValue, type AffordabilityRow } from '$lib/affordability';
+	import {
+		CALLOUTS,
+		CALLOUT_IN_MS,
+		CALLOUT_OUT_MS,
+		CALLOUT_STAGGER_MS,
+		CAMERA_MS,
+		CONTROLS_MS,
+		EXPLORE_FILL_MS,
+		FILL_MS,
+		STAGES,
+		STORY_END,
+		STORY_START,
+		groupOf,
+		isRevealedIn,
+		placeLabel,
+		planTransition,
+		revealDelay,
+		revealOrder,
+		stageView,
+		type Camera,
+		type RevealGroup,
+		type StageView,
+		type StoryState
+	} from '$lib/affordabilityStory';
+
+	type Props = {
+		/** Story step from the scrollytelling; null is explore mode with the full controls. */
+		storyStep?: StoryState | null;
+	};
+
+	let { storyStep = null }: Props = $props();
 
 	type Entity = {
 		code: string;
@@ -106,12 +138,24 @@
 	let loading = $state(true);
 	let loadError = $state(false);
 	let startYear = $state(2004);
-	let endYear = $state(2026);
+	let endYear = $state(2024);
 	let stage = $state<HTMLDivElement>();
 	let svgElement = $state<SVGSVGElement>();
 	let zoomTransform = $state(d3.zoomIdentity);
 	let zoomBehavior: d3.ZoomBehavior<SVGSVGElement, unknown> | undefined;
-	let tip = $state<{ x: number; y: number; flipX: boolean; flipY: boolean; details: TooltipDetails } | null>(null);
+	let zoomReady = $state(false);
+	let reducedMotion = $state(false);
+	// A place tooltip keeps its entity, so its details follow the story stage while it stays open.
+	let tip = $state<{ x: number; y: number; flipX: boolean; flipY: boolean; entity?: Entity; details: TooltipDetails } | null>(null);
+	let tipDetails = $derived(tip ? (tip.entity ? tooltipDetails(tip.entity) : tip.details) : null);
+
+	onMount(() => {
+		const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const onMotion = () => (reducedMotion = motionQuery.matches);
+		onMotion();
+		motionQuery.addEventListener('change', onMotion);
+		return () => motionQuery.removeEventListener('change', onMotion);
+	});
 
 	onMount(async () => {
 		if (svgElement) {
@@ -120,6 +164,8 @@
 				.translateExtent(mapExtent)
 				.scaleExtent([1, 8])
 				.filter((event) => {
+					// The story drives the camera; drag, wheel, and pinch unlock with the controls.
+					if (storyStep) return false;
 					if (event.type === 'touchstart') return event.touches.length >= 2;
 					if (event.type === 'wheel') return event.ctrlKey || event.metaKey;
 					return !event.button && !event.ctrlKey && !event.metaKey;
@@ -129,6 +175,7 @@
 					hideTip();
 				});
 			d3.select(svgElement).call(zoomBehavior).on('dblclick.zoom', null);
+			zoomReady = true;
 		}
 
 		try {
@@ -160,24 +207,33 @@
 		}
 	});
 
-	function transitionTo(transform: d3.ZoomTransform) {
+	type CameraMotion = { duration?: number; delay?: number; ease?: (t: number) => number };
+
+	function transitionTo(transform: d3.ZoomTransform, { duration = 450, delay = 0, ease = d3.easeCubicInOut }: CameraMotion = {}) {
 		if (!svgElement || !zoomBehavior) return;
 		const constrained = zoomBehavior.constrain()(transform, mapExtent, mapExtent);
 		d3.select(svgElement)
 			.transition('map-zoom')
-			.duration(450)
+			.delay(reducedMotion ? 0 : delay)
+			.duration(reducedMotion ? 0 : duration)
+			.ease(ease)
 			.call(zoomBehavior.transform, constrained);
 	}
 
-	function focusRegion(coordinates: [number, number], scale: number) {
+	function regionTransform(coordinates: [number, number], scale: number): d3.ZoomTransform | undefined {
 		const point = projection(coordinates);
-		if (!point) return;
+		if (!point) return undefined;
 		const [x, y] = point;
-		transitionTo(
-			d3.zoomIdentity
-				.translate(width / 2 - x * scale, mapHeight / 2 - y * scale)
-				.scale(scale)
-		);
+		return d3.zoomIdentity.translate(width / 2 - x * scale, mapHeight / 2 - y * scale).scale(scale);
+	}
+
+	function focusRegion(coordinates: [number, number], scale: number, motion?: CameraMotion) {
+		const transform = regionTransform(coordinates, scale);
+		if (transform) transitionTo(transform, motion);
+	}
+
+	function cameraTransform(camera: Camera | null): d3.ZoomTransform {
+		return (camera && regionTransform(camera.center, camera.k)) ?? d3.zoomIdentity;
 	}
 
 	function adjustZoom(factor: number) {
@@ -195,7 +251,53 @@
 		transitionTo(d3.zoomIdentity);
 	}
 
-	let validRange = $derived(startYear < endYear);
+	// Story mode (steps 1–4 and step 5 stage a) always shows 2004 → 2024. Explore mode keeps the
+	// reader's own years, so they come back when the reader returns to step 5.
+	let storyMode = $derived(storyStep !== null);
+	let shownStart = $derived(storyMode ? STORY_START : startYear);
+	let shownEnd = $derived(storyMode ? STORY_END : endYear);
+	let view = $derived<StageView | null>(storyStep ? stageView(storyStep) : null);
+
+	// Explore mode behaves like stage 5b: everything revealed, world camera, controls shown.
+	let plannedView = $derived(view ?? STAGES['5b']);
+
+	// Plan each change so one thing moves at a time, even when the reader skips stages:
+	// leaving callouts/controls, then fills, then the camera, then entering controls/callouts.
+	// `previousView` is the view of the last plan; the camera effect reads `plan` on every change.
+	let previousView: StageView | null = null;
+	let plan = $derived.by(() => {
+		const next = plannedView;
+		// Read the explore years every time: a year change re-plans to zero delays.
+		const ownYears = startYear !== STORY_START || endYear !== STORY_END;
+		const fromExplore = previousView?.controls === true && !next.controls;
+		const hidden = {
+			fillChanges: fromExplore && ownYears,
+			cameraMoves: fromExplore && untrack(() => zoomTransform.k !== 1 || zoomTransform.x !== 0 || zoomTransform.y !== 0)
+		};
+		const result = planTransition(previousView, next, reducedMotion, hidden);
+		previousView = next;
+		return result;
+	});
+
+	// Camera (View Transformation): one d3 zoom transition per stage change.
+	let lastCamera: string | undefined;
+	$effect(() => {
+		const { cameraDelay } = plan;
+		if (!zoomReady) return;
+		const motion = { duration: CAMERA_MS, delay: cameraDelay, ease: d3.easeCubicInOut };
+		if (!view) {
+			// Unlocking always starts from the world view, even if the reader skipped stage 5a.
+			if (lastCamera !== undefined && lastCamera !== 'null') transitionTo(d3.zoomIdentity, motion);
+			lastCamera = undefined;
+			return;
+		}
+		const key = JSON.stringify(view.camera);
+		if (key === lastCamera) return;
+		lastCamera = key;
+		transitionTo(cameraTransform(view.camera), motion);
+	});
+
+	let validRange = $derived(shownStart < shownEnd);
 	let rowsByCode = $derived(d3.group(rows, (row) => row.iso_numeric));
 
 	function entityFor(code: string, fallbackName = ''): Entity {
@@ -205,8 +307,8 @@
 			code,
 			name: sample?.name ?? fallbackName,
 			region: sample?.region ?? '',
-			start: matches.find((row) => row.date === startYear),
-			end: matches.find((row) => row.date === endYear),
+			start: matches.find((row) => row.date === shownStart),
+			end: matches.find((row) => row.date === shownEnd),
 			hasData: matches.length > 0
 		};
 	}
@@ -232,6 +334,65 @@
 		return colorScale(colourValue(bigMacsPerDay(entity.start), bigMacsPerDay(entity.end)));
 	}
 
+	function entityChange(entity: Entity): number | undefined {
+		if (!entity.start || !entity.end) return undefined;
+		return change(bigMacsPerDay(entity.start), bigMacsPerDay(entity.end));
+	}
+
+	// Filtering: in the story, a group's places reveal their colour; the rest stay neutral.
+	let revealRanks = $derived.by(() => {
+		const entities = [...mapCountries.filter((country) => !country.isEuroMember), ...markers]
+			.filter((entity) => entity.hasData)
+			.map((entity) => ({ name: entity.name, change: entityChange(entity) }));
+		const ranks = new Map<RevealGroup, Map<string, number>>();
+		for (const group of ['easier', 'harder'] as const) ranks.set(group, revealOrder(entities, group));
+		return ranks;
+	});
+
+	function isRevealed(entity: Entity): boolean {
+		return isRevealedIn(view, entityChange(entity));
+	}
+
+	function fillFor(entity: Entity): string {
+		return isRevealed(entity) ? entityColor(entity) : neutral;
+	}
+
+	/**
+	 * Fill delay (ms): wait for leaving elements, then in the story stagger revealed places by
+	 * rank / (n − 1) × 800 ms. Explore mode has no stagger; plain year changes have no delay.
+	 */
+	function fillDelay(entity: Entity): number {
+		if (reducedMotion) return 0;
+		if (!view || !isRevealed(entity)) return plan.fillDelay;
+		const group = groupOf(entityChange(entity));
+		const ranks = group ? revealRanks.get(group) : undefined;
+		const rank = ranks?.get(entity.name);
+		if (!ranks || rank === undefined) return plan.fillDelay;
+		return plan.fillDelay + revealDelay(rank, ranks.size);
+	}
+
+	let fillDuration = $derived(reducedMotion ? 0 : storyMode ? FILL_MS : EXPLORE_FILL_MS);
+	let calloutDuration = $derived(reducedMotion ? 0 : CALLOUT_IN_MS);
+	let calloutOutDuration = $derived(reducedMotion ? 0 : CALLOUT_OUT_MS);
+	let controlsDuration = $derived(reducedMotion ? 0 : CONTROLS_MS);
+
+	// Annotations: callouts for the current stage, placed in screen space over the zoomed map.
+	let callouts = $derived(
+		(view?.callouts ?? []).map((id, index) => {
+			const callout = CALLOUTS[id];
+			const point = projection(callout.coordinates) ?? [0, 0];
+			const [x, y] = zoomTransform.apply(point);
+			return {
+				...callout,
+				left: (x / width) * 100,
+				top: (y / mapHeight) * 100,
+				length: Math.hypot(callout.dx, callout.dy),
+				angle: Math.atan2(callout.dy, callout.dx),
+				delay: reducedMotion ? 0 : plan.calloutDelay + index * CALLOUT_STAGGER_MS
+			};
+		})
+	);
+
 	function missing(year: number) {
 		return `No data for ${year}`;
 	}
@@ -248,7 +409,7 @@
 	function changeText(entity: Entity): string {
 		const delta = percentChange(entity);
 		if (!validRange) return 'Choose an end year after the start year.';
-		if (delta === undefined) return missing(entity.start ? endYear : startYear);
+		if (delta === undefined) return missing(entity.start ? shownEnd : shownStart);
 		if (delta === 0) return '0.0% no change';
 		return `${percent(delta)} ${delta >= 0 ? 'easier' : 'harder'}`;
 	}
@@ -256,19 +417,13 @@
 	function tooltipDetails(entity: Entity): TooltipDetails {
 		const currency = entity.start?.currency_code ?? entity.end?.currency_code ?? '';
 		const currencyLabel = currency ? ` (${currency})` : '';
-		const yearRange = `${startYear} → ${endYear}`;
-		const price = `${yearRange}: ${valueAt(entity.start, startYear, (row) => row.local_price, formatter)} → ${valueAt(entity.end, endYear, (row) => row.local_price, formatter)}${currencyLabel}`;
-		const gdp = `${yearRange}: ${valueAt(entity.start, startYear, (row) => row.GDP_local / 365, formatter)} → ${valueAt(entity.end, endYear, (row) => row.GDP_local / 365, formatter)}${currencyLabel}`;
-		const bigMacs = `${yearRange}: ${valueAt(entity.start, startYear, bigMacsPerDay, oneDecimal)} → ${valueAt(entity.end, endYear, bigMacsPerDay, oneDecimal)}`;
-		const details = {
-			name: entity.name,
-			price,
-			gdp,
-			bigMacs,
-			change: changeText(entity),
-			label: `${entity.name}. Big Mac local price: ${price}. GDP per capita per day: ${gdp}. Big Macs per day: ${bigMacs}. Change: ${changeText(entity)}.`
-		};
-		return details;
+		const yearRange = `${shownStart} → ${shownEnd}`;
+		const price = `${yearRange}: ${valueAt(entity.start, shownStart, (row) => row.local_price, formatter)} → ${valueAt(entity.end, shownEnd, (row) => row.local_price, formatter)}${currencyLabel}`;
+		const gdp = `${yearRange}: ${valueAt(entity.start, shownStart, (row) => row.GDP_local / 365, formatter)} → ${valueAt(entity.end, shownEnd, (row) => row.GDP_local / 365, formatter)}${currencyLabel}`;
+		const bigMacs = `${yearRange}: ${valueAt(entity.start, shownStart, bigMacsPerDay, oneDecimal)} → ${valueAt(entity.end, shownEnd, bigMacsPerDay, oneDecimal)}`;
+		// An unrevealed place in the story keeps its change hidden until its group fades in.
+		const summary = { name: entity.name, price, gdp, bigMacs, change: isRevealed(entity) ? changeText(entity) : undefined };
+		return { ...summary, label: placeLabel(summary) };
 	}
 
 	function entityLabel(entity: Entity): string {
@@ -282,6 +437,7 @@
 			y,
 			flipX: x > stage.clientWidth * 0.56,
 			flipY: y > stage.clientHeight * 0.64,
+			entity,
 			details: tooltipDetails(entity)
 		};
 	}
@@ -345,13 +501,23 @@
 	);
 </script>
 
-<figure class="affordability-frame" aria-labelledby="affordability-chart-title">
+<figure
+	class="affordability-frame"
+	class:story-mode={storyMode}
+	aria-labelledby="affordability-chart-title"
+	style:--fill-duration="{fillDuration}ms"
+>
 	<div class="map-head">
 		<div>
 			<p class="map-overline">AFFORDABILITY · BIG MACS PER DAY</p>
 			<h3 id="affordability-chart-title">How many Big Macs a day of GDP per capita buys</h3>
 		</div>
-		<div class="map-controls" role="group" aria-label="Choose map years">
+		{#if !storyMode}
+		<div class="map-controls" role="group"
+			aria-label="Choose map years"
+			in:fade={{ duration: controlsDuration, delay: plan.controlsDelay }}
+			out:fade={{ duration: controlsDuration }}
+		>
 			<div class="map-control">
 				<label for="affordability-start">Start year</label>
 				<select id="affordability-start" bind:value={startYear}>
@@ -369,23 +535,31 @@
 				</select>
 			</div>
 		</div>
+		{/if}
 	</div>
 
 	<div class="map-stage" bind:this={stage}>
-		<div class="map-zoom-controls">
-			<button type="button" onclick={() => focusRegion([15, 52], 4.5)}>Europe</button>
-			<button type="button" onclick={() => focusRegion([112, 24], 3.8)}>East Asia</button>
-			<button type="button" onclick={() => adjustZoom(1.5)}>Zoom in</button>
-			<button type="button" onclick={() => adjustZoom(1 / 1.5)}>Zoom out</button>
-			<button type="button" onclick={resetZoom}>Reset</button>
-		</div>
+		{#if !storyMode}
+			<div
+				class="map-zoom-controls"
+				in:fade={{ duration: controlsDuration, delay: plan.controlsDelay }}
+				out:fade={{ duration: controlsDuration }}
+			>
+				<button type="button" onclick={() => focusRegion([15, 52], 4.5)}>Europe</button>
+				<button type="button" onclick={() => focusRegion([112, 24], 3.8)}>East Asia</button>
+				<button type="button" onclick={() => adjustZoom(1.5)}>Zoom in</button>
+				<button type="button" onclick={() => adjustZoom(1 / 1.5)}>Zoom out</button>
+				<button type="button" onclick={resetZoom}>Reset</button>
+			</div>
+		{/if}
+		<div class="map-canvas">
 		<svg
 			bind:this={svgElement}
 			viewBox="0 0 {width} {mapHeight}"
 			class="world-map"
 			aria-labelledby="affordability-map-title affordability-map-description"
 		>
-			<title id="affordability-map-title">Change in Big Macs affordable per day from {startYear} to {endYear}</title>
+			<title id="affordability-map-title">Change in Big Macs affordable per day from {shownStart} to {shownEnd}</title>
 			<desc id="affordability-map-description">
 				Countries are colored by the change in Big Macs that a day of local GDP per capita can buy. Green means easier to afford; pink means harder. Grey marks missing data. Focus or hover a country for details.
 			</desc>
@@ -416,7 +590,8 @@
 							data-country={country.name}
 							class:interactive={focusable}
 							d={geoPath(country.feature) ?? ''}
-							fill={country.isEuroMember ? 'url(#euro-member-hatch)' : entityColor(country)}
+							style:fill={country.isEuroMember ? 'url(#euro-member-hatch)' : fillFor(country)}
+							style:transition-delay="{country.isEuroMember ? 0 : fillDelay(country)}ms"
 							stroke={country.hasData || country.isEuroMember ? '#a9a59b' : '#d3d0c8'}
 							stroke-width={country.hasData || country.isEuroMember ? 0.65 : 0.5}
 							role={focusable ? 'img' : undefined}
@@ -461,7 +636,13 @@
 									y2={marker.overviewLabelDy - 3}
 								/>
 								{/if}
-								<circle r="6" fill={entityColor(marker)} stroke="#fffdf8" stroke-width="1.5" />
+								<circle
+									r="6"
+									style:fill={fillFor(marker)}
+									style:transition-delay="{fillDelay(marker)}ms"
+									stroke="#fffdf8"
+									stroke-width="1.5"
+								/>
 								<text x={labelDx} y={labelDy} text-anchor={labelAnchor}>{marker.name}</text>
 							</g>
 						</g>
@@ -469,7 +650,33 @@
 				</g>
 			</g>
 		</svg>
-		{#if tip}
+		<div class="callout-layer" aria-hidden="true">
+			{#each callouts as callout (callout.id)}
+				<div
+					class="map-callout"
+					data-callout={callout.id}
+					style:left="{callout.left}%"
+					style:top="{callout.top}%"
+					in:fly={{ y: -6, duration: calloutDuration, delay: callout.delay }}
+					out:fade={{ duration: calloutOutDuration }}
+				>
+					<span
+						class="callout-leader"
+						style:width="{callout.length}px"
+						style:transform="rotate({callout.angle}rad)"
+					></span>
+					<span class="callout-dot"></span>
+					<span
+						class="callout-label"
+						class:end={callout.anchor === 'end'}
+						style:left="{callout.dx}px"
+						style:top="{callout.dy}px">{callout.text}</span
+					>
+				</div>
+			{/each}
+		</div>
+		</div>
+		{#if tip && tipDetails}
 			<div
 				class="map-tooltip"
 				class:flip-x={tip.flipX}
@@ -478,14 +685,16 @@
 				style:top="{tip.y}px"
 				role="tooltip"
 			>
-				<strong>{tip.details.name}</strong>
-				{#if tip.details.note}
-					<p>{tip.details.note}</p>
+				<strong>{tipDetails.name}</strong>
+				{#if tipDetails.note}
+					<p>{tipDetails.note}</p>
 				{:else}
-					<p><b>Big Mac local price:</b> {tip.details.price}</p>
-					<p><b>GDP per capita per day:</b> {tip.details.gdp}</p>
-					<p><b>Big Macs per day:</b> {tip.details.bigMacs}</p>
-					<p><b>Change:</b> {tip.details.change}</p>
+					<p><b>Big Mac local price:</b> {tipDetails.price}</p>
+					<p><b>GDP per capita per day:</b> {tipDetails.gdp}</p>
+					<p><b>Big Macs per day:</b> {tipDetails.bigMacs}</p>
+					{#if tipDetails.change !== undefined}
+						<p><b>Change:</b> {tipDetails.change}</p>
+					{/if}
 				{/if}
 			</div>
 		{/if}
@@ -510,21 +719,22 @@
 
 	<div class="map-foot">
 		<p>Affordability = how many Big Macs one day of GDP per capita buys (GDP per capita ÷ 365 ÷ local Big Mac price). GDP per capita is an average, not a wage.</p>
-		<p>Choose start and end years. Hover or focus a country for details. Use Europe or East Asia to zoom, drag to pan, pinch or hold Ctrl/⌘ while scrolling to zoom, and select Reset to return to the world view. Grey means no data.</p>
-		<p class="map-interpretation">
-			In the default 2004 → 2026 view, 26 of 37 places got easier to afford and 11 got harder. China rose from 2.8 to 10.5 Big Macs per day (×3.7). Japan fell the most, from 43.4 to 30.1 (−31%); Britain fell −28% and Mexico −27%. The Euro area changed from 25.0 to 20.0; the United States from 43.7 to 40.0.
-		</p>
+		{#if storyMode}
+			<p>Hover or focus a country for details. The year and zoom controls unlock at the end of the story. Grey means no data.</p>
+		{:else}
+			<p>Choose start and end years. Hover or focus a country for details. Use Europe or East Asia to zoom, drag to pan, pinch or hold Ctrl/⌘ while scrolling to zoom, and select Reset to return to the world view. Grey means no data.</p>
+		{/if}
 	</div>
 
 	<details class="map-table">
 		<summary>View affordability values as a table</summary>
 		<div class="table-scroll">
-			<table aria-label="Big Macs per day by country from {startYear} to {endYear}">
+			<table aria-label="Big Macs per day by country from {shownStart} to {shownEnd}">
 				<thead>
 					<tr>
 						<th scope="col">Country</th>
-						<th scope="col">Big Macs per day ({startYear})</th>
-						<th scope="col">Big Macs per day ({endYear})</th>
+						<th scope="col">Big Macs per day ({shownStart})</th>
+						<th scope="col">Big Macs per day ({shownEnd})</th>
 						<th scope="col">Change</th>
 						<th scope="col">Region</th>
 					</tr>
@@ -533,8 +743,8 @@
 					{#each tableRows as entity (entity.code || entity.name)}
 						<tr>
 							<th scope="row">{entity.name}</th>
-							<td>{valueAt(entity.start, startYear, bigMacsPerDay, oneDecimal)}</td>
-							<td>{valueAt(entity.end, endYear, bigMacsPerDay, oneDecimal)}</td>
+							<td>{valueAt(entity.start, shownStart, bigMacsPerDay, oneDecimal)}</td>
+							<td>{valueAt(entity.end, shownEnd, bigMacsPerDay, oneDecimal)}</td>
 							<td>{changeText(entity)}</td>
 							<td>{entity.region}</td>
 						</tr>
@@ -693,6 +903,81 @@
 		vector-effect: non-scaling-stroke;
 	}
 
+	/* Update (elements stay in the DOM): fills change through CSS transitions. Story reveals get
+	   per-shape delays; explore mode uses a short duration and no stagger. */
+	.country-shape,
+	.map-marker circle {
+		transition-property: fill;
+		transition-duration: var(--fill-duration, 150ms);
+		transition-timing-function: ease;
+	}
+
+	.map-canvas {
+		position: relative;
+		width: min(100%, calc((100svh - 10rem) * 720 / 352));
+		min-width: min(100%, 16rem);
+		margin-inline: auto;
+		overflow: hidden;
+	}
+
+	.callout-layer {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+	}
+
+	.map-callout {
+		position: absolute;
+		width: 0;
+		height: 0;
+	}
+
+	.callout-leader {
+		position: absolute;
+		top: 0;
+		left: 0;
+		height: 1.5px;
+		background: #392b23;
+		transform-origin: 0 50%;
+	}
+
+	.callout-dot {
+		position: absolute;
+		top: -3.5px;
+		left: -3.5px;
+		width: 7px;
+		height: 7px;
+		border: 1.5px solid #fffdf8;
+		border-radius: 50%;
+		background: #392b23;
+	}
+
+	.callout-label {
+		position: absolute;
+		padding: 0.15rem 0.4rem;
+		transform: translate(0, -50%);
+		border: 1px solid #392b23;
+		border-radius: 6px;
+		background: #fffdf8;
+		color: #392b23;
+		font-size: 0.72rem;
+		font-weight: 800;
+		line-height: 1.2;
+		white-space: nowrap;
+	}
+
+	.callout-label.end {
+		transform: translate(-100%, -50%);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.country-shape,
+		.map-marker circle {
+			transition-duration: 0ms !important;
+			transition-delay: 0ms !important;
+		}
+	}
+
 	.country-shape.interactive,
 	.map-marker.interactive {
 		cursor: help;
@@ -826,7 +1111,6 @@
 		margin: 0;
 		color: #55554d;
 		font-size: 0.65rem;
-		white-space: nowrap;
 	}
 
 	.marker-legend span {
@@ -922,10 +1206,6 @@
 			grid-template-columns: 1fr;
 			gap: 8px;
 			padding-inline: 14px;
-		}
-
-		.marker-legend {
-			white-space: normal;
 		}
 
 		.map-foot,

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { base } from '$app/paths';
-	import AffordabilityMap from '$lib/components/AffordabilityMap.svelte';
+	import AffordabilityStory from '$lib/components/AffordabilityStory.svelte';
 	import BumpChart from '$lib/components/BumpChart.svelte';
 	import InflationComparison from '$lib/components/InflationComparison.svelte';
 </script>
@@ -225,7 +225,7 @@
 			id="affordability-map"
 			aria-labelledby="affordability-map-heading"
 		>
-			<div class="story-inner">
+			<div class="story-inner affordability-inner">
 				<div class="section-copy">
 					<p class="section-label">
 						<span class="chapter-number">03</span>
@@ -242,7 +242,7 @@
 				</div>
 
 				<div class="chart-region" data-chart-region="affordability-map">
-					<AffordabilityMap />
+					<AffordabilityStory />
 				</div>
 			</div>
 		</section>
@@ -301,7 +301,7 @@
 						<div class="takeaway-inner">
 							<span class="takeaway-icon">02</span>
 							<h3>Purchasing power</h3>
-							<p>One day of GDP per capita bought more Big Macs in 26 of 37 places from 2004 to 2026. China rose from 2.8 to 10.5; Japan fell the most (−31%).</p>
+							<p>One day of GDP per capita bought more Big Macs in 25 of 37 places from 2004 to 2024. China rose from 2.8 to 10.0 (+251%); Japan fell the most in Asia-Pacific (−33%).</p>
 						</div>
 					</article>
 					<article class="takeaway-card">
@@ -333,3 +333,15 @@
 		</div>
 	</footer>
 </div>
+
+<style>
+	/* Affordability section: the scrollytelling story needs the full width under the section copy. */
+	.affordability-inner {
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+	}
+
+	.affordability-inner .section-copy {
+		max-width: 40rem;
+	}
+</style>
