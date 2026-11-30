@@ -111,8 +111,9 @@
 		--story-viz-top: 5.5rem;
 		/* Keep the unlocked map pinned after step 5 so readers can explore it. */
 		--scroll-tail: 70vh;
-		/* One height for every step: 2.5× the first version, so readers see each stage before it passes. */
-		--story-step-height: 200vh;
+		/* One height for every step: 2.5× the first version, so readers see each stage before it passes.
+		   The 1600px floor gives each stage at least about 800px of scroll on short screens. */
+		--story-step-height: max(200vh, 1600px);
 		min-width: 0;
 	}
 
@@ -288,14 +289,33 @@
 		}
 	}
 
-	/* Short landscape screens: a card can be taller than the space under the header. */
+	/* Short landscape screens: compact cards stay sticky under the header. If a card is still too
+	   tall, it scrolls inside itself as a fallback. */
 	@media (min-width: 720px) and (max-height: 560px) {
 		.affordability-story {
 			--story-viz-top: 4.75rem;
 		}
 
 		.story-card {
-			position: static;
+			top: var(--story-viz-top);
+			max-height: calc(100svh - var(--story-viz-top) - 0.75rem);
+			overflow-y: auto;
+			padding: 0.6rem 0.8rem;
+		}
+
+		.step-count {
+			margin-bottom: 0.25rem;
+			font-size: 0.58rem;
+		}
+
+		.story-card h3 {
+			margin-bottom: 0.35rem;
+			font-size: 0.92rem;
+		}
+
+		.step-body {
+			font-size: 0.75rem;
+			line-height: 1.4;
 		}
 
 		.story-step {
