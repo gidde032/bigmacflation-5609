@@ -630,7 +630,7 @@ test('the affordability story renders its steps, notes, skip link, and takeaway'
 	);
 });
 
-test('every affordability story step uses the one step height with a 1600px floor', () => {
+test('every affordability story step uses the one step height with a 960px floor', () => {
 	const storyComponent = readFileSync(
 		resolve(root, 'src/lib/components/AffordabilityStory.svelte'),
 		'utf8'
@@ -639,8 +639,8 @@ test('every affordability story step uses the one step height with a 1600px floo
 	const rootRule = storyCss.match(/\.affordability-story\s*\{([^}]*)\}/)?.[1] ?? '';
 	assert.match(
 		rootRule,
-		/--story-step-height:\s*max\(200vh,\s*1600px\);/,
-		'The story root sets --story-step-height: max(200vh, 1600px)'
+		/--story-step-height:\s*max\(120vh,\s*960px\);/,
+		'The story root sets --story-step-height: max(120vh, 960px)'
 	);
 	assert.match(rootRule, /--scroll-tail:\s*70vh;/, 'The scroll tail stays at 70vh');
 

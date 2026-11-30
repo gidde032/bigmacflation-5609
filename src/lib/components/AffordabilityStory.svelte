@@ -111,9 +111,9 @@
 		--story-viz-top: 5.5rem;
 		/* Keep the unlocked map pinned after step 5 so readers can explore it. */
 		--scroll-tail: 70vh;
-		/* One height for every step: 2.5× the first version, so readers see each stage before it passes.
-		   The 1600px floor gives each stage at least about 800px of scroll on short screens. */
-		--story-step-height: max(200vh, 1600px);
+		/* One height for every step: 1.5× the first version, so readers see each stage before it passes.
+		   The 960px floor gives each stage at least about 480px of scroll on short screens. */
+		--story-step-height: max(120vh, 960px);
 		min-width: 0;
 	}
 
