@@ -94,3 +94,14 @@ The most uncertain work is preserving readability while fitting the full bump
 chart and inflation trend at the smallest target viewport. Independent review
 and repair is the other substantial cost. This approval covers the complete
 implementation/review/repair/check cycle, without intermediate approval gates.
+
+## Delivery evidence
+
+Implemented on the existing `finn-combined-exploration` branch and pushed to
+[PR #13](https://github.com/gidde032/bigmacflation-5609/pull/13). The implementation
+and verification/repair milestones are separate commits. The
+[review record](combined-review.md) contains accepted findings, failing-before /
+passing-after evidence, final validation commands, screenshots, and the current
+hands-on interaction checklist. Three independent reviewers completed the pass;
+two accepted issues were repaired and independently rechecked. Local checks,
+33 Node contracts, and 130 browser assertions pass.
