@@ -1,19 +1,21 @@
 # Combined exploration contract
 
-Ratified 2026-11-30: the user accepted the recommendations in the discovery
-conversation, except the available years are restricted to 2004–2024.
+Ratified 2026-11-30 and revised after screenshot-based user feedback. The
+[revision contract](combined-exploration-revision.md) records the approved edits
+and acceptance viewports.
 
 ## Behavior
 
 - A directly accessible Explore section follows the Bottom Bun takeaways.
   Earlier story explorations remain independent. Use the existing exploratory
   price, affordability, and inflation visualizations.
-- Three equal desktop columns, stacked on smaller screens; align bounded main
-  visualization areas, with the inflation detail trend below. Preserve the
+- Three desktop columns fit one viewport with the shared controls and short
+  descriptions; inflation bars scroll internally above a visible detail trend.
+  Render the entire bump rank range and year axis. Stack on smaller screens. Preserve the
   existing page's visual language and story content.
-- One shared Start year, End year, Region, searchable country picker, selection
-  chips, active-country picker, Clear selection, and Reset all interface.
-- Default and Reset all: 2004–2024, All regions, no selections, default table
+- One shared Start year, End year, Region, and Reset all interface. Select
+  countries through charts or the table; show a noninteractive selection label.
+- Default and Reset all: 2004–2024, All regions, no selection, default table
   sorting, world camera. No persistence across refresh or URL state.
 - Disable invalid endpoint combinations (start < end), including combinations
   with no common countries for the current region. Require valid USD price,
@@ -22,23 +24,23 @@ conversation, except the available years are restricted to 2004–2024.
 - The price and inflation charts and combined table use that common country
   set. Price ranks retain the full selected region as their reference population,
   including excluded countries; labels explain this distinction.
-- Up to eight countries can be toggled from any chart or the table. Selection
-  highlights rather than filters. The last selected country becomes active;
-  inflation's detail trend and the map camera follow that active country.
-  Deselecting the active country falls back to the most recent remaining pick.
+- Select one country through any chart or the table. Selecting another replaces
+  it; selecting the same country again clears it. Selection highlights rather
+  than filters. The inflation trend and map camera/details follow selection.
+  The selected inflation bar is revealed within its scroll container.
 - Hover highlights other charts temporarily, without selecting or moving the
-  map. Selected countries share accent colors; retain map and bar metric colors.
-- Changing years or region clears unavailable selections with a visible notice.
+  map. The selected country shares one accent color; retain map and bar metric colors.
+- Changing years or region clears unavailable selection with a visible notice.
   Clicking a comparable map country outside the region switches to its region
-  and clears out-of-region selections with a notice before selecting it.
-- Region changes zoom the map to the region; an active country takes camera
-  priority. With no active country, clearing selection returns to the region or
+  and clears out-of-region selection with a notice before selecting it.
+- Region changes zoom the map to the region; a selected country takes camera
+  priority. With no selected country, clearing selection returns to the region or
   world. Year changes alone preserve the manual camera. Pan/zoom is local and
   survives until the next explicit country/region action. Reset map view only
   resets the camera; Reset all resets the shared interface and camera.
-- A map click zooms, toggles selection, and opens a pinned tooltip that survives
-  camera movement. Escape, an accessible close button, or another map click
-  dismisses/replaces it. Dragging must not select countries.
+- Selection from any chart or the table zooms and opens a pinned map tooltip
+  that survives camera movement. Escape, an accessible close button, or map-background clicking dismisses
+  details only; selecting another country replaces them. Dragging must not select countries.
 - Keep available affordability information for countries excluded from the
   common set, with an explanatory tooltip. Euro member shapes are informational;
   Hong Kong/Singapore markers behave like countries. Euro area remains
@@ -49,7 +51,7 @@ conversation, except the available years are restricted to 2004–2024.
 - Controls, country activation, tooltips, and table sorting support keyboard
   and touch; respect reduced motion and avoid duplicate IDs across instances.
 - Zoomed map countries outside the camera clip leave the Tab sequence; the
-  shared country picker remains available for selecting any comparable place.
+  complete bump chart and scrollable bars provide other country entry points.
 - Inflation trend points expose yearly values through focus, hover, and tap.
   Inspecting a point does not change the shared country selection.
 

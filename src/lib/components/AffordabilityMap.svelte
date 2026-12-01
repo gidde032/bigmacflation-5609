@@ -344,8 +344,7 @@
 	);
 
 	function selectionColor(name: string) {
-		const selection = linked?.selections.find((item) => item.country === name);
-		return selection ? HIGHLIGHT_COLORS[selection.slot] : null;
+		return linked?.selectedCountry === name ? HIGHLIGHT_COLORS[0] : null;
 	}
 	let visibilityPath = $derived.by(() => {
 		const [x, y] = projection.translate();
@@ -368,9 +367,9 @@
 	}
 	function linkedCamera() {
 		if (!linked) return;
-		const marker = markers.find((item) => item.name === linked.activeCountry);
+		const marker = markers.find((item) => item.name === linked.selectedCountry);
 		if (marker) { focusRegion(marker.coordinates, 6); return; }
-		const country = mapCountries.find((item) => item.name === linked.activeCountry);
+		const country = mapCountries.find((item) => item.name === linked.selectedCountry);
 		if (country) {
 			const [[x0, y0], [x1, y1]] = geoPath.bounds(country.feature);
 			const scale = Math.min(7, Math.max(1.5, .75 / Math.max((x1 - x0) / width, (y1 - y0) / mapHeight)));
@@ -401,6 +400,22 @@
 		lastLinkedCamera = version;
 		// Only explicit selection/region actions move the camera; year changes preserve gestures.
 		untrack(linkedCamera);
+	});
+
+	let lastLinkedSelection: string | null = null;
+	$effect(() => {
+		if (!linked || !zoomReady) return;
+		const country = linked.selectedCountry;
+		if (country === lastLinkedSelection) return;
+		lastLinkedSelection = country;
+		// Tooltip dismissal is local. Only a new selection reopens pinned details;
+		// year changes resolve fresh values through tipDetails without camera motion.
+		untrack(() => {
+			closePinned();
+			if (!country) return;
+			const entity = markers.find((item) => item.name === country) ?? mapCountries.find((item) => item.name === country);
+			if (entity) { placeTip(0, 0, entity); pinnedTip = true; }
+		});
 	});
 
 	function entityColor(entity: Entity): string {
@@ -574,10 +589,13 @@
 	function closePinned() { pinnedTip = false; tip = null; onCountryHover?.(null); }
 	function clickCountry(event: MouseEvent | KeyboardEvent, entity: Entity) {
 		if (!linked || (event instanceof MouseEvent && event.defaultPrevented)) return;
-		// d3 suppresses the click following a drag. A normal click pins before camera motion.
-		closePinned();
-		placeTip(0, 0, entity);
-		pinnedTip = true;
+		// Comparable countries use the shared selection lifecycle. Informational
+		// countries can open details without replacing a valid shared selection.
+		if (!linked.comparableCountries.includes(entity.name)) {
+			closePinned();
+			placeTip(0, 0, entity);
+			pinnedTip = true;
+		}
 		onCountryToggle?.(entity.name);
 	}
 	function clickMember(event: MouseEvent | KeyboardEvent, name: string) {
@@ -684,6 +702,7 @@
 		<svg
 			bind:this={svgElement}
 			viewBox="0 0 {width} {mapHeight}"
+			preserveAspectRatio={linked ? 'xMidYMin meet' : 'xMidYMid meet'}
 			class="world-map"
 			role="group"
 			aria-labelledby={`${titleId} ${descriptionId}`}
@@ -866,11 +885,11 @@
 	</div>
 
 	<div class="map-foot">
-		<p>Affordability = how many Big Macs one day of GDP per capita buys (GDP per capita ÷ 365 ÷ local Big Mac price). GDP per capita is an average, not a wage.</p>
+		{#if linked}<p>Big Macs per day = GDP per capita ÷ 365 ÷ local price. GDP per capita is an average, not a wage.</p>{:else}<p>Affordability = how many Big Macs one day of GDP per capita buys (GDP per capita ÷ 365 ÷ local Big Mac price). GDP per capita is an average, not a wage.</p>{/if}
 		{#if storyMode}
 			<p>Hover or focus a country for details. The year and zoom controls unlock at the end of the story. Grey means no data.</p>
 		{:else if linked}
-			<p>Click or focus a country and press Enter to compare it across charts. Drag to pan; pinch or hold Ctrl/⌘ while scrolling to zoom. The map keeps available affordability values even for countries excluded from the shared comparison.</p>
+			<p>Click or press Enter to select; click again to clear. Drag to pan; pinch or Ctrl/⌘ + scroll to zoom. Grey means no data.</p>
 		{:else}
 			<p>Choose start and end years. Hover or focus a country for details. Use Europe or East Asia to zoom, drag to pan, pinch or hold Ctrl/⌘ while scrolling to zoom, and select Reset to return to the world view. Grey means no data.</p>
 		{/if}
@@ -908,16 +927,20 @@
 </figure>
 
 <style>
-	.affordability-frame.linked-mode { padding: 8px; border-radius: 15px; box-shadow: none; }
-	.linked-mode .map-head { min-height: 144px; padding: 14px 12px 10px; align-items: flex-start; }
-	.linked-mode .map-head h3 { font-size: 1.05rem; }
-	.linked-mode .map-stage { height: var(--linked-chart-height, 360px); padding: 0 6px; }
+	.affordability-frame.linked-mode { padding: 6px; border-radius: 12px; box-shadow: none; height: var(--linked-panel-height, 510px); box-sizing: border-box; grid-template-rows: auto minmax(0, 1fr) auto auto; }
+	.linked-mode .map-head { min-height: 0; padding: 9px 10px; align-items: flex-start; }
+	.linked-mode .map-head h3 { font-size: .95rem; }
+	.linked-mode .map-stage { min-height: 0; padding: 0 6px; }
 	.linked-mode .map-canvas { height: 100%; width: 100%; min-width: 0; }
 	.linked-mode .world-map { height: 100%; }
-	.linked-mode .map-legend, .linked-mode .map-foot { padding: 12px 14px; }
+	.linked-mode .map-legend { padding: 7px 10px; gap: 8px; }
+	.linked-mode .map-foot { padding: 7px 10px; }
+	.linked-mode .map-foot p { font-size: .67rem; line-height: 1.4; }
+	.linked-mode .map-foot p + p { margin-top: 5px; }
+	.linked-mode .marker-legend { font-size: .58rem; }
 	.country-shape.linked-hover { stroke: #392b23; stroke-width: 2.5; }
 	.map-marker.linked-hover circle { stroke: #392b23; stroke-width: 3; }
-	.map-tooltip.pinned { left: 12px !important; top: auto !important; bottom: 12px; transform: none !important; width: calc(100% - 24px); max-width: 24rem; max-height: calc(100% - 60px); overflow: auto; pointer-events: auto; padding-right: 34px; }
+	.map-tooltip.pinned { left: 12px !important; top: auto !important; bottom: 12px; transform: none !important; width: calc(100% - 24px); box-sizing: border-box; max-width: 24rem; max-height: calc(100% - 60px); overflow: auto; pointer-events: auto; padding-right: 34px; }
 	.close-tooltip { position: absolute; right: 6px; top: 5px; background: transparent; border: 0; color: #392b23; font: inherit; font-size: 1.4rem; cursor: pointer; min-width: 28px; min-height: 28px; }
 	.close-tooltip:focus-visible { outline: 3px solid var(--tomato-contrast); outline-offset: 2px; }
 	.affordability-frame {

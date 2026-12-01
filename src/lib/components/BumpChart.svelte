@@ -24,12 +24,14 @@
 	// The preselection applies once, at load; the reader's picks take over after that.
 	const initialFeatured = untrack(() => featured);
 
-	let width = $derived(linked ? 360 : 720);
+	let stageWidth = $state(360);
+	let stageHeight = $state(400);
+	let width = $derived(linked ? stageWidth : 720);
 	let margin = $derived(linked
-		? { top: 34, right: 114, bottom: 14, left: 28 }
+		? { top: 30, right: 110, bottom: 12, left: 28 }
 		: { top: 34, right: 104, bottom: 14, left: 104 });
-	let innerWidth = $derived(width - margin.left - margin.right);
-	let rowHeight = $derived(linked ? 18 : 19);
+	let innerWidth = $derived(Math.max(1, width - margin.left - margin.right));
+	const rowHeight = 19;
 	const minRows = 8;
 	const fullRanks = 38;
 	let chartStartYear = $derived(linked?.startYear ?? PRICE_START);
@@ -41,7 +43,7 @@
 	let selectedRegion = $state('All');
 	let ownHighlighted = $state(new Set<string>(initialFeatured.map((f) => f.name)));
 	let highlighted = $derived(linked
-		? new Set(linked.selections.map((s) => s.country))
+		? new Set(linked.selectedCountry ? [linked.selectedCountry] : [])
 		: ownHighlighted);
 	let shownRegion = $derived(linked?.region ?? selectedRegion);
 
@@ -76,9 +78,12 @@
 
 	let maxRank = $derived(d3.max(fullRanked, (p) => p.rank) ?? fullRanks);
 
-	let innerHeight = $derived((Math.max(maxRank, minRows) - 1) * rowHeight);
+	let innerHeight = $derived(linked
+		? Math.max(1, stageHeight - margin.top - margin.bottom)
+		: (Math.max(maxRank, minRows) - 1) * rowHeight);
 
 	let height = $derived(margin.top + innerHeight + margin.bottom);
+	let linkedLabelSize = $derived(Math.min(11, Math.max(9, innerHeight / Math.max(1, maxRank - 1) * 0.96)));
 
 	let y_scale = $derived(d3.scaleLinear([1, Math.max(maxRank, 2)], [0, innerHeight]));
 
@@ -134,7 +139,7 @@
 	}
 
 	function colorOf(name: string) {
-		const slot = linked ? linked.selections.find((s) => s.country === name)?.slot : colorSlot.get(name);
+		const slot = linked ? 0 : colorSlot.get(name);
 		return highlighted.has(name) ? highlightColors[slot ?? 0] : greyLine;
 	}
 
@@ -143,6 +148,25 @@
 	);
 
 	let stage = $state<HTMLDivElement>();
+	let chartSvg = $state<SVGSVGElement>();
+
+	// Linked charts fit their entire rank range inside the measured panel. Measuring
+	// the SVG after layout keeps its units in CSS pixels, including label sizes.
+	$effect(() => {
+		if (!linked || !chartSvg) return;
+		const element = chartSvg;
+		const measure = () => {
+			const box = element.getBoundingClientRect();
+			if (box.width > 0 && box.height > 0) {
+				stageWidth = box.width;
+				stageHeight = box.height;
+			}
+		};
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		measure();
+		return () => observer.disconnect();
+	});
 
 	let tip = $state<{
 		x: number;
@@ -270,11 +294,11 @@
 	);
 </script>
 
-<figure class="bump-frame" class:linked={!!linked} aria-labelledby={titleId}>
+<figure class="bump-frame" class:linked={!!linked} aria-labelledby={titleId} style:--linked-label-size="{linkedLabelSize}px">
 	<figcaption class="bump-head">
 		<div class="bump-titles">
 			<p class="bump-overline">PRICE RANKINGS · {chartStartYear}–{chartLastYear}</p>
-			<h3 id={titleId}>Where each Big Mac ranks, year by year</h3>
+			<h3 id={titleId}>{linked ? 'Big Mac price rank, year by year' : 'Where each Big Mac ranks, year by year'}</h3>
 		</div>
 
 		{#if !linked}
@@ -294,6 +318,7 @@
 		<div class="bump-scroll">
 			<div class="bump-plot">
 				<svg
+					bind:this={chartSvg}
 					viewBox="0 0 {width} {height}"
 					role="group"
 					aria-label="Bump chart of Big Mac price rank by year, 1 is most expensive"
@@ -441,10 +466,10 @@
 	<div class="bump-foot">
 		{#if linked}
 		<p>
-			1 is most expensive. Ranks use the full {shownRegion === 'All' ? 'world' : shownRegion} reference,
-			including countries excluded from the shared comparison.
+			Rank 1 is most expensive. Full {shownRegion === 'All' ? 'world' : shownRegion} reference,
+			including excluded countries.
 		</p>
-		<p class="bump-instructions">Hover for rank and price; click a line or name to toggle its shared selection.</p>
+		<p class="bump-instructions">Hover for rank and price. Click a line or name to select; click again to clear.</p>
 		{:else}
 		<p>
 			Ranked by US-dollar price (local price ÷ exchange rate); 1 is the most expensive. A dot at a
@@ -523,43 +548,57 @@
 	}
 
 	.bump-frame.linked {
+		height: var(--linked-panel-height, 520px);
+		box-sizing: border-box;
+		grid-template-rows: auto minmax(0, 1fr) auto;
 		padding: 8px;
 		border-radius: 15px;
 		box-shadow: none;
 	}
 
 	.linked .bump-head {
-		min-height: 144px;
 		box-sizing: border-box;
 		align-items: start;
-		padding: 14px 12px 10px;
+		padding: 10px 12px 6px;
 	}
 
 	.linked .bump-stage {
-		height: 360px;
+		min-height: 0;
 	}
 
 	.linked .bump-scroll {
 		height: 100%;
-		overflow: auto;
+		box-sizing: border-box;
+		overflow: hidden;
 	}
 
 	.linked .bump-plot {
+		height: 100%;
+		box-sizing: border-box;
 		min-width: 0;
 		padding: 0 6px;
 	}
 
-	.linked .label {
-		font-size: 11px;
+	.linked svg {
+		height: 100%;
 	}
 
+	.linked .label {
+		font-size: var(--linked-label-size, 10px);
+		stroke-width: 2px;
+	}
+
+	.linked .hit { stroke-width: 8; }
+
 	.linked .bump-foot {
-		padding: 12px;
+		padding: 8px 12px;
+		font-size: .68rem;
+		line-height: 1.35;
 		border-radius: 0 0 10px 10px;
 	}
 
 	.linked .bump-foot p + p {
-		margin-top: 7px;
+		margin-top: 4px;
 	}
 
 	.linked .tooltip {

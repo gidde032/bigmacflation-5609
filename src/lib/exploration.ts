@@ -1,7 +1,6 @@
 /** Pure contracts for the finale. Chart instances never mutate this shared state. */
 export const EXPLORE_START = 2004;
 export const EXPLORE_END = 2024;
-export const MAX_SELECTIONS = 8;
 
 export type ExplorationRow = {
 	name: string;
@@ -22,17 +21,15 @@ export type CpiRow = {
 	local_price: number;
 	cpi_index: number;
 };
-export type CountrySelection = { country: string; slot: number };
 export type LinkedChartState = {
 	startYear: number;
 	endYear: number;
 	region: string;
 	eligibleCountries: string[];
 	comparableCountries: string[];
-	selections: CountrySelection[];
-	activeCountry: string | null;
+	selectedCountry: string | null;
 	hoveredCountry: string | null;
-	/** Explicit camera action, including selecting another active country or resetting. */
+	/** Explicit camera action, including selecting another country or resetting. */
 	cameraVersion: number;
 	resetVersion: number;
 };
@@ -123,22 +120,14 @@ export function comparisons(rows: ExplorationRow[], cpi: CpiRow[], start: number
 	});
 }
 
-export function toggleSelection(selections: CountrySelection[], country: string, active: string | null) {
-	if (selections.some((s) => s.country === country)) {
-		const next = selections.filter((s) => s.country !== country);
-		return { selections: next, activeCountry: active === country ? next.at(-1)?.country ?? null : active, limitReached: false };
-	}
-	if (selections.length >= MAX_SELECTIONS) return { selections, activeCountry: active, limitReached: true };
-	const taken = new Set(selections.map((s) => s.slot));
-	const slot = Array.from({ length: MAX_SELECTIONS }, (_, i) => i).find((i) => !taken.has(i))!;
-	return { selections: [...selections, { country, slot }], activeCountry: country, limitReached: false };
+export function toggleSelection(selectedCountry: string | null, country: string): string | null {
+	return selectedCountry === country ? null : country;
 }
 
-export function retainSelection(selections: CountrySelection[], eligible: string[], active: string | null) {
-	const next = selections.filter((s) => eligible.includes(s.country));
+export function retainSelection(selectedCountry: string | null, eligible: string[]) {
+	const removed = selectedCountry !== null && !eligible.includes(selectedCountry) ? selectedCountry : null;
 	return {
-		selections: next,
-		activeCountry: next.some((s) => s.country === active) ? active : next.at(-1)?.country ?? null,
-		removed: selections.filter((s) => !eligible.includes(s.country)).map((s) => s.country)
+		selectedCountry: removed ? null : selectedCountry,
+		removed
 	};
 }

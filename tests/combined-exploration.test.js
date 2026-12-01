@@ -87,26 +87,20 @@ test('price rank ties keep CSV ordering, and excluded countries still count towa
 	assert.equal(result[0].rankTotalEnd, 3);
 });
 
-test('selection toggles share eight stable color slots and choose the latest remaining focus', () => {
-	let selections = [], activeCountry = null;
-	for (let i = 0; i < 8; i++) ({ selections, activeCountry } = toggleSelection(selections, `Country ${i}`, activeCountry));
-	assert.deepEqual(selections.map((item) => item.slot), [0, 1, 2, 3, 4, 5, 6, 7]);
-	assert.equal(toggleSelection(selections, 'Ninth', activeCountry).limitReached, true);
-	const removed = toggleSelection(selections, 'Country 7', activeCountry);
-	assert.equal(removed.activeCountry, 'Country 6');
-	const refilled = toggleSelection(removed.selections, 'Replacement', removed.activeCountry);
-	assert.equal(refilled.selections.at(-1).slot, 7);
-	assert.equal(refilled.activeCountry, 'Replacement');
-	assert.equal(selections.length, 8, 'toggles do not mutate the previous selection');
+test('country selection replaces the previous country and toggles off on repeat', () => {
+	assert.equal(toggleSelection(null, 'Japan'), 'Japan');
+	assert.equal(toggleSelection('Japan', 'China'), 'China');
+	assert.equal(toggleSelection('China', 'China'), null);
+	let selected = null;
+	for (const country of coverage(rows, cpi, 2004, 2024)) {
+		selected = toggleSelection(selected, country);
+		assert.equal(selected, country);
+	}
 });
 
-test('region and year reconciliation remove unsupported selections with explicit names', () => {
-	const picks = [{ country: 'Russia', slot: 0 }, { country: 'Japan', slot: 4 }];
-	const later = retainSelection(picks, coverage(rows, cpi, 2004, 2024), 'Russia');
-	assert.deepEqual(later.removed, ['Russia']);
-	assert.equal(later.activeCountry, 'Japan');
-	assert.equal(later.selections[0].slot, 4);
-	const region = retainSelection(later.selections, coverage(rows, cpi, 2004, 2024, 'Americas'), 'Japan');
-	assert.deepEqual(region.removed, ['Japan']);
-	assert.equal(region.activeCountry, null);
+test('region and year reconciliation retain available countries and name removed countries', () => {
+	assert.deepEqual(retainSelection('Russia', coverage(rows, cpi, 2004, 2024)), { selectedCountry: null, removed: 'Russia' });
+	assert.deepEqual(retainSelection('Japan', coverage(rows, cpi, 2004, 2024)), { selectedCountry: 'Japan', removed: null });
+	assert.deepEqual(retainSelection('Japan', coverage(rows, cpi, 2004, 2024, 'Americas')), { selectedCountry: null, removed: 'Japan' });
+	assert.deepEqual(retainSelection(null, []), { selectedCountry: null, removed: null });
 });

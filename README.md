@@ -61,15 +61,26 @@ in every year of the chosen window. The default window has 34 comparable
 countries; coverage notes explain the exclusions. Price ranks still count the
 full selected region. The map retains other available affordability values.
 
-Select up to eight countries from a chart, the searchable picker, or the
-combined sortable table. The country in focus drives the map camera and the
-inflation detail trend. Map clicks pin country details; Escape or the close
-button dismisses them. Region changes and unavailable data clear affected
-selections with an explanation. **Reset map view** changes only the camera;
-**Reset all** restores all shared defaults. Earlier explorations remain independent.
+Select one country by clicking a price line/name, map country/marker, inflation
+bar, or table country. Clicking another replaces it; clicking the selected
+country again clears it. Selection highlights all three charts, zooms the map
+and opens its details, and shows the country's inflation trend. Hover provides
+temporary shared emphasis without changing selection or the camera.
+
+At 100% zoom, the combined charts, short descriptions, inflation trend, and
+Start year / End year / Region / Reset all controls fit one desktop viewport
+(target 1366 × 768, also checked at 1280 × 800 and 1440 × 900). The price chart
+shows every rank; the inflation bars scroll within their panel and automatically
+reveal the selected country. Smaller screens use stacked charts.
+
+Escape, the map close button, or map-background clicking dismisses country
+details while keeping selection. Region changes and unavailable data clear
+affected selection with an explanation. **Reset map view** changes only the
+camera; **Reset all** restores all shared defaults. Earlier explorations remain
+independent.
 
 The [behavior contract and implementation plan](docs/combined-exploration.md)
-record the agreed feature. For browser validation, run `npm test`, start a fresh
+record the agreed feature; the [ratified revision](docs/combined-exploration-revision.md) describes the latest edits. For browser validation, run `npm test`, start a fresh
 `npm run preview` server, and in another terminal run:
 
 ```sh

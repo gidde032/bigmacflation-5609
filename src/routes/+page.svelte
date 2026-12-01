@@ -346,9 +346,11 @@
 		</section>
 		<section class="explore-section" id="explore" aria-labelledby="explore-heading">
 			<div class="explore-inner">
+				<div class="explore-intro">
 				<p class="section-label"><span class="chapter-word">YOUR TURN · EXPLORE</span></p>
 				<h2 id="explore-heading">Put all three stories side by side.</h2>
-				<p class="explore-deck">Choose a time window, region, and countries to compare prices, affordability, and inflation together.</p>
+				<p class="explore-deck">Compare price rankings, affordability, and inflation for one country at a time.</p>
+				</div>
 				<CombinedExploration />
 			</div>
 		</section>
@@ -373,11 +375,13 @@
 </div>
 
 <style>
-	.explore-section { padding-block: 5rem; background: var(--canvas); }
+	.explore-section { scroll-margin-top: -1rem; padding-block: .6rem 2rem; background: var(--canvas); }
 	.explore-inner { width: min(100% - 3rem, 96rem); margin-inline: auto; }
-	.explore-section h2 { color: var(--ink); font-family: var(--display); font-size: clamp(1.8rem, 3vw, 2.8rem); line-height: 1.15; margin-block: .7rem 1rem; }
-	.explore-deck { max-width: 46rem; color: var(--muted); line-height: 1.6; margin-bottom: 2rem; }
-	@media (max-width: 650px) { .explore-inner { width: calc(100% - 2rem); } .explore-section { padding-block: 3rem; } }
+	.explore-section h2 { color: var(--ink); font-family: var(--display); font-size: clamp(1.3rem, 2vw, 1.7rem); line-height: 1.15; margin-block: .15rem; }
+	.explore-intro { display: flex; align-items: baseline; gap: 1rem; margin-bottom: .4rem; }
+	.explore-intro .section-label { display: none; }
+	.explore-deck { color: var(--muted); font-size: .75rem; line-height: 1.4; margin-block: .2rem 0; }
+	@media (max-width: 650px) { .explore-inner { width: calc(100% - 2rem); } .explore-section { padding-block: 1rem 2rem; scroll-margin-top: 0; } .explore-intro { display: block; } }
 	.price-inner,
 	.affordability-inner,
 	.inflation-inner {

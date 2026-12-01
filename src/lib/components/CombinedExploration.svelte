@@ -7,9 +7,9 @@
 	import InflationComparison from './InflationComparison.svelte';
 	import { HIGHLIGHT_COLORS } from '$lib/priceStory';
 	import {
-		EXPLORE_START, EXPLORE_END, MAX_SELECTIONS, comparisons, coverage, exclusions,
+		EXPLORE_START, EXPLORE_END, comparisons, coverage, exclusions,
 		retainSelection, toggleSelection, type ExplorationRow, type CpiRow,
-		type CountrySelection, type LinkedChartState, type ComparisonRow
+		type LinkedChartState, type ComparisonRow
 	} from '$lib/exploration';
 
 	let rows = $state<ExplorationRow[]>([]);
@@ -19,12 +19,12 @@
 	let startYear = $state(EXPLORE_START);
 	let endYear = $state(EXPLORE_END);
 	let region = $state('All');
-	let selections = $state<CountrySelection[]>([]);
-	let activeCountry = $state<string | null>(null);
+	let selectedCountry = $state<string | null>(null);
+	let chartGrid = $state<HTMLDivElement>();
+	let panelHeight = $state(510);
 	let hoveredCountry = $state<string | null>(null);
 	let cameraVersion = $state(0);
 	let resetVersion = $state(0);
-	let search = $state('');
 	let notice = $state('');
 	let tableOpen = $state(false);
 	let sortKey = $state<keyof ComparisonRow>('realChange');
@@ -54,6 +54,26 @@
 		}
 	});
 
+	// Budget the panels against the section's anchor position, not the current
+	// scroll position: scrolling the narrative must never resize its charts.
+	$effect(() => {
+		if (!chartGrid) return;
+		const grid = chartGrid;
+		const section = grid.closest('section');
+		if (!section) return;
+		const measure = () => {
+			const style = getComputedStyle(document.documentElement);
+			const anchorTop = parseFloat(style.scrollPaddingTop) + (parseFloat(getComputedStyle(section).scrollMarginTop) || 0);
+			const overhead = grid.getBoundingClientRect().top - section.getBoundingClientRect().top;
+			panelHeight = Math.max(380, Math.floor(window.innerHeight - anchorTop - overhead - 8));
+		};
+		const observer = new ResizeObserver(measure);
+		for (const element of section.querySelectorAll('.explore-intro, .shared-controls, .selection-summary, .explore-help')) observer.observe(element);
+		window.addEventListener('resize', measure);
+		measure();
+		return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
+	});
+
 	let worldEligible = $derived(coverage(rows, cpi, startYear, endYear));
 	let eligibleCountries = $derived(coverage(rows, cpi, startYear, endYear, region));
 	let omitted = $derived(exclusions(rows, cpi, startYear, endYear, region));
@@ -61,9 +81,8 @@
 	const years = Array.from({ length: EXPLORE_END - EXPLORE_START + 1 }, (_, i) => EXPLORE_START + i);
 	let startOptions = $derived(years.filter((year) => year < endYear && coverage(rows, cpi, year, endYear, region).length > 0));
 	let endOptions = $derived(years.filter((year) => year > startYear && coverage(rows, cpi, startYear, year, region).length > 0));
-	let matchingCountries = $derived(eligibleCountries.filter((country) => country.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())));
 	let linked = $derived<LinkedChartState>({
-		startYear, endYear, region, eligibleCountries, comparableCountries: worldEligible, selections, activeCountry, hoveredCountry, cameraVersion, resetVersion
+		startYear, endYear, region, eligibleCountries, comparableCountries: worldEligible, selectedCountry, hoveredCountry, cameraVersion, resetVersion
 	});
 	let tableRows = $derived.by(() => comparisons(rows, cpi, startYear, endYear, region).sort((a, b) => {
 		const first = a[sortKey], last = b[sortKey];
@@ -72,11 +91,10 @@
 	}));
 
 	function removeUnavailable(nextRegion: string, nextStart = startYear, nextEnd = endYear) {
-		const result = retainSelection(selections, coverage(rows, cpi, nextStart, nextEnd, nextRegion), activeCountry);
-		selections = result.selections;
-		activeCountry = result.activeCountry;
+		const result = retainSelection(selectedCountry, coverage(rows, cpi, nextStart, nextEnd, nextRegion));
+		selectedCountry = result.selectedCountry;
 		hoveredCountry = null;
-		notice = result.removed.length ? `Selection cleared for ${result.removed.join(', ')}: unavailable in this region or year window.` : '';
+		notice = result.removed ? `Selection cleared for ${result.removed}: unavailable in this region or year window.` : '';
 	}
 	function changeYears(start: number, end: number) {
 		if (!coverage(rows, cpi, start, end, region).length) return;
@@ -99,21 +117,15 @@
 			const nextRegion = rows.find((row) => row.name === country)?.region;
 			if (nextRegion) changeRegion(nextRegion);
 		} else notice = '';
-		const result = toggleSelection(selections, country, activeCountry);
-		if (result.limitReached) {
-			notice = `You can compare up to ${MAX_SELECTIONS} countries. Remove a selection to add ${country}.`;
-			return;
-		}
-		selections = result.selections;
-		activeCountry = result.activeCountry;
+		selectedCountry = toggleSelection(selectedCountry, country);
+		hoveredCountry = null;
 		cameraVersion++;
 	}
 	function hoverCountry(country: string | null) {
 		hoveredCountry = country && worldEligible.includes(country) ? country : null;
 	}
 	function clearSelection() {
-		selections = [];
-		activeCountry = null;
+		selectedCountry = null;
 		hoveredCountry = null;
 		notice = '';
 		cameraVersion++;
@@ -122,25 +134,18 @@
 		startYear = EXPLORE_START;
 		endYear = EXPLORE_END;
 		region = 'All';
-		search = '';
 		tableOpen = false;
 		sortKey = 'realChange';
 		descending = true;
 		clearSelection();
 		resetVersion++;
 	}
-	function focusCountry(country: string) {
-		if (!selections.some((selection) => selection.country === country)) return;
-		activeCountry = country;
-		cameraVersion++;
-	}
 	function sortBy(key: keyof ComparisonRow) {
 		descending = sortKey === key ? !descending : !['country', 'region', 'rankEnd'].includes(key);
 		sortKey = key;
 	}
 	function selectionColor(country: string) {
-		const selection = selections.find((item) => item.country === country);
-		return selection ? HIGHLIGHT_COLORS[selection.slot] : 'transparent';
+		return selectedCountry === country ? HIGHLIGHT_COLORS[0] : 'transparent';
 	}
 	const percent = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(1)}%`;
 	const columns: { key: keyof ComparisonRow; label: string }[] = [
@@ -176,42 +181,16 @@
 					{#each regions as item}<option value={item} disabled={!coverage(rows, cpi, startYear, endYear, item).length}>{item}</option>{/each}
 				</select>
 			</div>
-			<div class="control country-picker">
-				<label for="explore-search">Find a country</label>
-				<input id="explore-search" type="search" bind:value={search} placeholder="Search countries" />
-			</div>
-			<div class="control">
-				<label for="explore-country">Select countries</label>
-				<select id="explore-country" value="" onchange={(event) => { selectCountry(event.currentTarget.value); event.currentTarget.value = ''; }}>
-					<option value="" disabled>{matchingCountries.length ? 'Choose a country' : 'No matching countries'}</option>
-					{#each matchingCountries as country}<option value={country} disabled={selections.length >= MAX_SELECTIONS && !selections.some((s) => s.country === country)}>{selections.some((s) => s.country === country) ? '✓ ' : ''}{country}</option>{/each}
-				</select>
-			</div>
-			<div class="control">
-				<label for="explore-active">Country in focus</label>
-				<select id="explore-active" value={activeCountry ?? ''} disabled={!selections.length} onchange={(event) => focusCountry(event.currentTarget.value)}>
-					{#if !selections.length}<option value="">Select a country first</option>{/if}
-					{#each selections as selection}<option value={selection.country}>{selection.country}</option>{/each}
-				</select>
-			</div>
 			<div class="control-actions">
-				<button type="button" onclick={clearSelection} disabled={!selections.length}>Clear selection</button>
 				<button type="button" onclick={resetAll}>Reset all</button>
 			</div>
 		</div>
-		<div class="selection-summary">
-			<p>{selections.length} / {MAX_SELECTIONS} selected · {eligibleCountries.length} comparable countries · {startYear}–{endYear}</p>
-			<div class="selection-chips" aria-label="Selected countries">
-				{#each selections as selection}
-					<button type="button" class:active={activeCountry === selection.country} style:--selection-color={selectionColor(selection.country)} onclick={() => selectCountry(selection.country)} aria-label={`Remove ${selection.country} from selection`}>
-						<span class="selection-dot" aria-hidden="true"></span>{selection.country}<span aria-hidden="true">×</span>
-					</button>
-				{/each}
-			</div>
+		<div class="selection-summary" data-selected-country={selectedCountry ?? ''}>
+			<p><strong>{selectedCountry ?? 'Click a country to begin'}</strong><span> · {eligibleCountries.length} comparable countries · {startYear}–{endYear}</span></p>
 			<p class="selection-notice" role="status" aria-live="polite">{notice}</p>
 		</div>
-		<p class="explore-help">Click a country in any chart or the table to highlight it everywhere. The map and inflation detail follow the country in focus. Hover to compare without changing your selections.</p>
-		<div class="linked-charts">
+		<p class="explore-help">Click a country to link all three charts; click it again to clear. Hover to compare. The bars scroll within their panel.</p>
+		<div class="linked-charts" bind:this={chartGrid} style:--linked-panel-height="{panelHeight}px">
 			<BumpChart {linked} dataRows={rows} onCountryToggle={selectCountry} onCountryHover={hoverCountry} />
 			<AffordabilityMap {linked} dataRows={rows} onCountryToggle={selectCountry} onCountryHover={hoverCountry} />
 			<InflationComparison {linked} dataRows={rows} cpiRows={cpi} onCountryToggle={selectCountry} onCountryHover={hoverCountry} />
@@ -232,8 +211,8 @@
 					<thead><tr>{#each columns as column}<th scope="col" aria-sort={sortKey === column.key ? descending ? 'descending' : 'ascending' : 'none'}><button type="button" onclick={() => sortBy(column.key)}>{column.label}{sortKey === column.key ? descending ? ' ↓' : ' ↑' : ''}</button></th>{/each}</tr></thead>
 					<tbody>
 						{#each tableRows as row (row.country)}
-							<tr class:selected={selections.some((s) => s.country === row.country)} class:hovered={hoveredCountry === row.country} style:--selection-color={selectionColor(row.country)} onpointerenter={() => hoverCountry(row.country)} onpointerleave={() => hoverCountry(null)}>
-								<th scope="row"><button type="button" aria-pressed={selections.some((s) => s.country === row.country)} onclick={() => selectCountry(row.country)} onfocus={() => hoverCountry(row.country)} onblur={() => hoverCountry(null)}>{row.country}</button></th>
+							<tr class:selected={selectedCountry === row.country} class:hovered={hoveredCountry === row.country} style:--selection-color={selectionColor(row.country)} onpointerenter={() => hoverCountry(row.country)} onpointerleave={() => hoverCountry(null)}>
+								<th scope="row"><button type="button" aria-pressed={selectedCountry === row.country} onclick={() => selectCountry(row.country)} onfocus={() => hoverCountry(row.country)} onblur={() => hoverCountry(null)}>{row.country}</button></th>
 								<td>{row.region}</td><td>{row.rankStart} / {row.rankTotalStart} → {row.rankEnd} / {row.rankTotalEnd}</td>
 								<td>${row.usdStart.toFixed(2)} → ${row.usdEnd.toFixed(2)}</td>
 								<td>{row.affordabilityStart.toFixed(1)} → {row.affordabilityEnd.toFixed(1)}</td>
@@ -249,24 +228,20 @@
 
 <style>
 	.combined-exploration { min-width: 0; color: var(--ink); }
-	.shared-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; padding: 1.25rem; border: 1px solid var(--control-border); border-radius: 14px; background: var(--surface); }
-	.control { display: grid; align-content: start; gap: .4rem; min-width: 0; }
-	label { font-size: .8rem; font-weight: 750; }
-	select, input { width: 100%; min-width: 0; box-sizing: border-box; padding: .65rem .7rem; font: inherit; font-size: .85rem; color: var(--ink); border: 1px solid var(--control-border); border-radius: 7px; background: #fffdf8; }
+	.shared-controls { display: grid; grid-template-columns: minmax(100px, .7fr) minmax(100px, .7fr) minmax(180px, 1.4fr) auto; gap: .75rem; align-items: end; padding: .5rem .8rem; border: 1px solid var(--control-border); border-radius: 10px; background: var(--surface); }
+	.control { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+	label { white-space: nowrap; font-size: .72rem; font-weight: 750; }
+	select { width: 100%; min-width: 0; box-sizing: border-box; padding: .4rem .6rem; font: inherit; font-size: .8rem; color: var(--ink); border: 1px solid var(--control-border); border-radius: 6px; background: #fffdf8; }
 	button { font: inherit; cursor: pointer; color: inherit; }
 	button:disabled, select:disabled { cursor: default; opacity: .6; }
-	.control-actions { grid-column: 1 / -1; display: flex; gap: .7rem; flex-wrap: wrap; }
-	.control-actions button, .selection-chips button { border: 1px solid var(--control-border); padding: .5rem .8rem; border-radius: 7px; background: #fffdf8; font-size: .8rem; }
-	.control-actions button:last-child { background: var(--tomato-contrast); color: white; border-color: var(--tomato-contrast); }
-	.selection-summary { margin-block: 1rem; font-size: .85rem; }
-	.selection-summary p { margin-block: .4rem; }
-	.selection-chips { display: flex; flex-wrap: wrap; gap: .5rem; }
-	.selection-chips button { display: flex; align-items: center; gap: .45rem; }
-	.selection-chips .active { border-color: var(--ink); }
-	.selection-dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--selection-color); }
-	.selection-notice { min-height: 1.5em; color: #8a3029; }
-	.explore-help { max-width: 65rem; line-height: 1.6; font-size: .9rem; }
-	.linked-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 1rem; }
+	.control-actions { display: flex; }
+	.control-actions button { border: 1px solid var(--tomato-contrast); padding: .45rem .8rem; border-radius: 6px; background: var(--tomato-contrast); color: white; font-size: .8rem; }
+	.selection-summary { margin-block: .35rem; display: flex; justify-content: space-between; gap: .7rem; font-size: .72rem; }
+	.selection-summary p { margin: 0; }
+	.selection-summary span { color: var(--muted); }
+	.selection-notice { color: #8a3029; }
+	.explore-help { margin: .3rem 0 .5rem; line-height: 1.4; font-size: .72rem; }
+	.linked-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: .8rem; }
 	.coverage-note, .combined-table { margin-top: 1.5rem; padding: 1rem 1.25rem; border: 1px solid var(--control-border); border-radius: 12px; background: #fffdf8; font-size: .85rem; }
 	summary { cursor: pointer; font-weight: 750; }
 	.coverage-note p, .combined-table p { line-height: 1.6; }
@@ -280,8 +255,7 @@
 	tr.selected { background: #f3efe3; }
 	tr.selected th { box-shadow: inset 4px 0 var(--selection-color); }
 	tr.hovered { background: #ffedbf; }
-	button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, .table-scroll:focus-visible { outline: 3px solid var(--tomato-contrast); outline-offset: 3px; }
-	@media (min-width: 1500px) { .shared-controls { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+	button:focus-visible, select:focus-visible, summary:focus-visible, .table-scroll:focus-visible { outline: 3px solid var(--tomato-contrast); outline-offset: 3px; }
 	@media (max-width: 1199px) { .linked-charts { grid-template-columns: minmax(0, 1fr); } }
-	@media (max-width: 650px) { .shared-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .9rem; gap: .8rem; } .country-picker, .region-control { grid-column: 1 / -1; } .coverage-note, .combined-table { padding: 1rem; } }
+	@media (max-width: 650px) { .shared-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .7rem; gap: .6rem; } .control { display: grid; gap: .2rem; } .region-control { grid-column: 1 / -1; } .selection-summary { display: block; } .coverage-note, .combined-table { padding: 1rem; } }
 </style>
