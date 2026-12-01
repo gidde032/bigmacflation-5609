@@ -1,0 +1,79 @@
+// Regression checks for accepted cold-review findings; keep failures independent.
+import assert from 'node:assert/strict';
+import { launchBrowser } from './browser_driver.mjs';
+
+const b = await launchBrowser(9449);
+const root = '#explore';
+const failures = [];
+const passed = [];
+async function run(name, action) {
+	try { await action(); passed.push(name); }
+	catch (error) { failures.push(`${name}: ${error.message}`); }
+}
+async function choose(id, value) {
+	await b.evaluate(`(() => {const el=document.getElementById(${JSON.stringify(id)});el.value=${JSON.stringify(String(value))};el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+	await b.wait(100);
+}
+async function reset() { await b.evaluate(`Array.from(document.querySelectorAll('${root} button')).find(el=>el.textContent==='Reset all').click()`); await b.wait(550); }
+const camera = () => b.evaluate(`document.querySelector('${root} .map-content').getAttribute('transform')`);
+async function pin(country = 'Japan') {
+	await b.evaluate(`document.querySelector('${root} [data-country=${JSON.stringify(country)}].country-shape').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+	await b.wait(550);
+}
+
+try {
+	await b.send('Page.enable'); await b.send('Runtime.enable');
+	await b.send('Emulation.setDeviceMetricsOverride', { width:1280,height:900,deviceScaleFactor:1,mobile:false });
+	await b.send('Page.navigate', { url:'http://127.0.0.1:4173/bigmacflation-5609/#explore' });
+	for(let i=0;i<60;i++){ if(await b.evaluate(`!!document.querySelector('#explore-start')`)) break; await b.wait(100); }
+	await b.wait(550);
+	await run('Direct-link finale remains visible after asynchronous story loading (parent browser inspection)', async()=> {
+		assert.ok(await b.evaluate(`document.querySelector('${root}').getBoundingClientRect().top < innerHeight`));
+	});
+	await run('Year eligibility loss preserves manual camera (data + skeptic, MEDIUM)', async()=> {
+		await reset();await choose('explore-end',2022);await choose('explore-country','Russia');await b.wait(550);
+		const before=await camera();await choose('explore-end',2024);await b.wait(550);assert.equal(await camera(),before);
+	});
+	await run('Reset map view preserves pinned details and selection (skeptic, MEDIUM)', async()=> {
+		await reset();await pin();
+		await b.evaluate(`Array.from(document.querySelectorAll('${root} button')).find(el=>el.textContent==='Reset map view').click()`);await b.wait(550);
+		assert.ok(await b.evaluate(`!!document.querySelector('${root} .map-tooltip.pinned') && document.querySelector('#explore-active').value==='Japan'`));
+	});
+	await run('Map background click dismisses pinned details (skeptic, MEDIUM)', async()=> {
+		await reset();await pin();
+		await b.evaluate(`document.querySelector('${root} .world-map').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);await b.wait(50);
+		assert.ok(await b.evaluate(`!document.querySelector('${root} .map-tooltip.pinned')`));
+	});
+	await run('Manual wheel interrupts an unfinished named camera transition (skeptic, HIGH)', async()=> {
+		await reset();
+		await b.evaluate(`document.querySelector('${root} .map-stage').scrollIntoView({block:'center',behavior:'instant'})`);await b.wait(100);
+		await choose('explore-country','Japan');
+		const point=await b.evaluate(`(()=>{const r=document.querySelector('${root} .map-stage').getBoundingClientRect();return{x:r.x+r.width*.6,y:r.y+r.height*.5}})()`);
+		await b.send('Input.dispatchMouseEvent',{type:'mouseWheel',...point,deltaX:0,deltaY:-60,modifiers:2});await b.wait(50);
+		const interrupted=await camera();await b.wait(550);assert.equal(await camera(),interrupted);
+	});
+	await run('Inflation yearly values have visible keyboard details (skeptic, MEDIUM)', async()=> {
+		await reset();await choose('explore-country','Japan');
+		assert.ok(await b.evaluate(`!!document.querySelector('${root} .line-chart circle[tabindex="0"]')`));
+		await b.evaluate(`document.querySelector('${root} .line-chart circle[tabindex="0"]').focus()`);await b.wait(50);
+		assert.ok(await b.evaluate(`document.querySelector('${root} .trend-tooltip')?.textContent.includes('2004')`));
+	});
+	await run('Zoomed map removes offscreen country tab stops (frontend, MEDIUM)', async()=> {
+		await reset();await choose('explore-country','China');await b.wait(550);
+		assert.ok(await b.evaluate(`(()=>{const svg=document.querySelector('${root} .world-map').getBoundingClientRect();return [...document.querySelectorAll('${root} .country-shape[tabindex="0"],${root} .map-marker[tabindex="0"]')].every(el=>{const r=el.getBoundingClientRect();return r.right>=svg.left&&r.left<=svg.right&&r.bottom>=svg.top&&r.top<=svg.bottom})})()`));
+	});
+	await run('Euro-member map button names include country identity (frontend, MEDIUM)', async()=> {
+		await reset();
+		assert.ok(await b.evaluate(`document.querySelector('${root} .country-shape[data-country="France"]').getAttribute('aria-label').startsWith('France.')`));
+	});
+	await run('Concave/multipart country bounds do not create invisible Tab stops (repair review, MEDIUM)', async()=> {
+		for(const [focus,clipped] of [['Saudi Arabia','China'],['Costa Rica','United States']]){
+			await reset();await choose('explore-country',focus);await b.wait(550);
+			assert.ok(await b.evaluate(`document.querySelector('${root} .country-shape[data-country=${JSON.stringify(clipped)}]').getAttribute('tabindex')==='-1'`),`${clipped} remains a tab stop when focusing ${focus}`);
+		}
+	});
+	console.log(`${passed.length} review regression checks passed; ${failures.length} failed.`);
+	for(const item of passed)console.log(`PASS ${item}`);
+	for(const item of failures)console.log(`FAIL ${item}`);
+	assert.equal(failures.length,0,'accepted review findings remain');
+} finally { await b.close(); }

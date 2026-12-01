@@ -8,6 +8,8 @@
 	import type { Feature, FeatureCollection, GeoJsonProperties, Geometry } from 'geojson';
 	import type { GeometryCollection, Topology } from 'topojson-specification';
 	import { bigMacsPerDay, change, colourValue, type AffordabilityRow } from '$lib/affordability';
+	import { validAffordability, type ExplorationRow, type LinkedChartState } from '$lib/exploration';
+	import { HIGHLIGHT_COLORS } from '$lib/priceStory';
 	import {
 		CALLOUTS,
 		CALLOUT_IN_MS,
@@ -36,9 +38,18 @@
 	type Props = {
 		/** Story step from the scrollytelling; null is explore mode with the full controls. */
 		storyStep?: StoryState | null;
+		linked?: LinkedChartState;
+		dataRows?: ExplorationRow[];
+		onCountryToggle?: (country: string) => void;
+		onCountryHover?: (country: string | null) => void;
 	};
 
-	let { storyStep = null }: Props = $props();
+	let { storyStep = null, linked, dataRows, onCountryToggle, onCountryHover }: Props = $props();
+	const instanceId = $props.id();
+	let titleId = $derived(linked ? `${instanceId}-map-title` : 'affordability-map-title');
+	let descriptionId = $derived(linked ? `${instanceId}-map-description` : 'affordability-map-description');
+	let headingId = $derived(linked ? `${instanceId}-map-heading` : 'affordability-chart-title');
+	let hatchId = $derived(linked ? `${instanceId}-euro-hatch` : 'euro-member-hatch');
 
 	type Entity = {
 		code: string;
@@ -134,7 +145,8 @@
 	);
 	const geoPath = d3.geoPath(projection);
 
-	let rows = $state<AffordabilityRow[]>([]);
+	let ownRows = $state<AffordabilityRow[]>([]);
+	let rows = $derived<AffordabilityRow[]>(linked ? (dataRows ?? []).filter(validAffordability) : ownRows);
 	let loading = $state(true);
 	let loadError = $state(false);
 	let startYear = $state(2004);
@@ -145,9 +157,10 @@
 	let zoomBehavior: d3.ZoomBehavior<SVGSVGElement, unknown> | undefined;
 	let zoomReady = $state(false);
 	let reducedMotion = $state(false);
+	let pinnedTip = $state(false);
 	// A place tooltip keeps its entity, so its details follow the story stage while it stays open.
 	let tip = $state<{ x: number; y: number; flipX: boolean; flipY: boolean; entity?: Entity; details: TooltipDetails } | null>(null);
-	let tipDetails = $derived(tip ? (tip.entity ? tooltipDetails(tip.entity) : tip.details) : null);
+	let tipDetails = $derived(tip ? (tip.entity ? tooltipDetails(entityFor(tip.entity.code, tip.entity.name)) : tip.details) : null);
 
 	onMount(() => {
 		const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -179,10 +192,11 @@
 		}
 
 		try {
+			if (linked) { loading = false; return; }
 			const typedRows = (await d3.csv(base + '/data/bigmac_clean.csv', d3.autoType)) as unknown as Array<
 				Omit<AffordabilityRow, 'iso_numeric'> & { iso_numeric: string | number | null }
 			>;
-			rows = typedRows
+			ownRows = typedRows
 				.map((row) => ({
 					...row,
 					// autoType converts leading-zero ISO numerics to numbers; restore the three-digit strings.
@@ -254,8 +268,8 @@
 	// Story mode (steps 1–4 and step 5 stage a) always shows 2004 → 2024. Explore mode keeps the
 	// reader's own years, so they come back when the reader returns to step 5.
 	let storyMode = $derived(storyStep !== null);
-	let shownStart = $derived(storyMode ? STORY_START : startYear);
-	let shownEnd = $derived(storyMode ? STORY_END : endYear);
+	let shownStart = $derived(storyMode ? STORY_START : linked?.startYear ?? startYear);
+	let shownEnd = $derived(storyMode ? STORY_END : linked?.endYear ?? endYear);
 	let view = $derived<StageView | null>(storyStep ? stageView(storyStep) : null);
 
 	// Explore mode behaves like stage 5b: everything revealed, world camera, controls shown.
@@ -328,6 +342,66 @@
 	let markers = $derived(
 		markerSpecs.map((marker) => ({ ...entityFor(marker.code, marker.name), ...marker }))
 	);
+
+	function selectionColor(name: string) {
+		const selection = linked?.selections.find((item) => item.country === name);
+		return selection ? HIGHLIGHT_COLORS[selection.slot] : null;
+	}
+	let visibilityPath = $derived.by(() => {
+		const [x, y] = projection.translate();
+		const cameraProjection = d3.geoNaturalEarth1()
+			.scale(projection.scale() * zoomTransform.k)
+			.translate([x * zoomTransform.k + zoomTransform.x, y * zoomTransform.k + zoomTransform.y])
+			.clipExtent(mapExtent);
+		return d3.geoPath(cameraProjection);
+	});
+	function mapEntityVisible(entity: MapCountry | MapMarker) {
+		if (!linked) return true;
+		if ('coordinates' in entity) {
+			const point = projection(entity.coordinates);
+			if (!point) return false;
+			const [x, y] = zoomTransform.apply(point);
+			return x >= 0 && x <= width && y >= 0 && y <= mapHeight;
+		}
+		// A bounding box can overlap the camera even when no land is inside it.
+		return visibilityPath.area(entity.feature) > 0;
+	}
+	function linkedCamera() {
+		if (!linked) return;
+		const marker = markers.find((item) => item.name === linked.activeCountry);
+		if (marker) { focusRegion(marker.coordinates, 6); return; }
+		const country = mapCountries.find((item) => item.name === linked.activeCountry);
+		if (country) {
+			const [[x0, y0], [x1, y1]] = geoPath.bounds(country.feature);
+			const scale = Math.min(7, Math.max(1.5, .75 / Math.max((x1 - x0) / width, (y1 - y0) / mapHeight)));
+			focusRegion(d3.geoCentroid(country.feature), scale);
+			return;
+		}
+		const cameras: Record<string, { center: [number, number]; scale: number }> = {
+			Americas: { center: [-80, 10], scale: 2 },
+			'Europe': { center: [15, 52], scale: 3.8 },
+			'Asia-Pacific': { center: [112, 15], scale: 2.4 },
+			'Middle East & Africa': { center: [25, 8], scale: 2.2 }
+		};
+		const camera = cameras[linked.region];
+		if (camera) focusRegion(camera.center, camera.scale);
+		else resetZoom();
+	}
+	let lastLinkedCamera = -1;
+	let lastReset = -1;
+	$effect(() => {
+		if (!linked || !zoomReady) return;
+		const version = linked.cameraVersion;
+		const reset = linked.resetVersion;
+		if (reset !== lastReset) {
+			lastReset = reset;
+			untrack(() => { pinnedTip = false; hideTip(); });
+		}
+		if (version === lastLinkedCamera) return;
+		lastLinkedCamera = version;
+		// Only explicit selection/region actions move the camera; year changes preserve gestures.
+		untrack(linkedCamera);
+	});
 
 	function entityColor(entity: Entity): string {
 		if (!validRange || !entity.start || !entity.end) return neutral;
@@ -423,7 +497,10 @@
 		const bigMacs = `${yearRange}: ${valueAt(entity.start, shownStart, bigMacsPerDay, oneDecimal)} → ${valueAt(entity.end, shownEnd, bigMacsPerDay, oneDecimal)}`;
 		// An unrevealed place in the story keeps its change hidden until its group fades in.
 		const summary = { name: entity.name, price, gdp, bigMacs, change: isRevealed(entity) ? changeText(entity) : undefined };
-		return { ...summary, label: placeLabel(summary) };
+		const note = linked && !linked.comparableCountries.includes(entity.name)
+			? `Not comparable across all three charts for ${shownStart}–${shownEnd}: price, affordability, or CPI coverage is incomplete. Available affordability values are shown here.`
+			: undefined;
+		return { ...summary, note, label: placeLabel(summary) + (note ? ` ${note}` : '') };
 	}
 
 	function entityLabel(entity: Entity): string {
@@ -443,12 +520,16 @@
 	}
 
 	function showPointerTip(event: PointerEvent, entity: Entity) {
+		onCountryHover?.(entity.name);
+		if (pinnedTip) return;
 		if (!stage) return;
 		const [x, y] = d3.pointer(event, stage);
 		placeTip(x, y, entity);
 	}
 
 	function showFocusTip(event: FocusEvent, entity: Entity) {
+		onCountryHover?.(entity.name);
+		if (pinnedTip) return;
 		const target = event.currentTarget as SVGElement;
 		if (!stage || !target.matches(':focus-visible')) return;
 		const targetBox = target.getBoundingClientRect();
@@ -457,6 +538,7 @@
 	}
 
 	function showMemberTip(event: PointerEvent | FocusEvent, name: string) {
+		if (pinnedTip) return;
 		const message = 'Part of the Euro area. See the Euro area marker.';
 		const target = event.currentTarget as SVGElement;
 		const details: TooltipDetails = { name, note: message, label: `${name}. ${message}` };
@@ -485,7 +567,46 @@
 	}
 
 	function hideTip() {
+		if (pinnedTip) return;
 		tip = null;
+	}
+	function leaveCountry() { hideTip(); onCountryHover?.(null); }
+	function closePinned() { pinnedTip = false; tip = null; onCountryHover?.(null); }
+	function clickCountry(event: MouseEvent | KeyboardEvent, entity: Entity) {
+		if (!linked || (event instanceof MouseEvent && event.defaultPrevented)) return;
+		// d3 suppresses the click following a drag. A normal click pins before camera motion.
+		closePinned();
+		placeTip(0, 0, entity);
+		pinnedTip = true;
+		onCountryToggle?.(entity.name);
+	}
+	function clickMember(event: MouseEvent | KeyboardEvent, name: string) {
+		if (!linked || (event instanceof MouseEvent && event.defaultPrevented)) return;
+		closePinned();
+		tip = { x: 0, y: 0, flipX: false, flipY: false, details: {
+			name, note: 'Part of the Euro area. The Euro area marker has affordability values; CPI data is unavailable for a shared comparison.', label: `${name}. Part of the Euro area.`
+		} };
+		pinnedTip = true;
+	}
+	function countryKey(event: KeyboardEvent, entity: Entity, member = false) {
+		if (event.key === 'Escape') { closePinned(); return; }
+		if (!linked || (event.key !== 'Enter' && event.key !== ' ')) return;
+		event.preventDefault();
+		if (member) clickMember(event, entity.name); else clickCountry(event, entity);
+	}
+	function mapKey(event: KeyboardEvent) { if (event.key === 'Escape') closePinned(); }
+	function interruptCamera(event: MouseEvent | WheelEvent | TouchEvent) {
+		if (storyStep || !svgElement) return;
+		if (event instanceof WheelEvent && !event.ctrlKey && !event.metaKey) return;
+		if ('touches' in event && event.touches.length < 2) return;
+		if (event.type === 'mousedown' && 'button' in event && (event.button || event.ctrlKey || event.metaKey)) return;
+		// Interrupt before d3 handles the gesture: an already-active transition means
+		// d3 does not emit another zoom start event for the arriving wheel/drag gesture.
+		d3.select(svgElement).interrupt('map-zoom');
+	}
+	function mapBackgroundClick(event: MouseEvent) {
+		if (!linked || event.defaultPrevented) return;
+		if (!(event.target as Element).closest('.country-shape.interactive, .map-marker')) closePinned();
 	}
 
 	let tableRows = $derived(
@@ -501,18 +622,21 @@
 	);
 </script>
 
+<svelte:window onkeydown={mapKey} />
+
 <figure
 	class="affordability-frame"
 	class:story-mode={storyMode}
-	aria-labelledby="affordability-chart-title"
+	class:linked-mode={!!linked}
+	aria-labelledby={headingId}
 	style:--fill-duration="{fillDuration}ms"
 >
 	<div class="map-head">
 		<div>
 			<p class="map-overline">AFFORDABILITY · BIG MACS PER DAY</p>
-			<h3 id="affordability-chart-title">How many Big Macs a day of GDP per capita buys</h3>
+			<h3 id={headingId}>How many Big Macs a day of GDP per capita buys</h3>
 		</div>
-		{#if !storyMode}
+		{#if !storyMode && !linked}
 		<div class="map-controls" role="group"
 			aria-label="Choose map years"
 			in:fade={{ duration: controlsDuration, delay: plan.controlsDelay }}
@@ -545,27 +669,37 @@
 				in:fade={{ duration: controlsDuration, delay: plan.controlsDelay }}
 				out:fade={{ duration: controlsDuration }}
 			>
-				<button type="button" onclick={() => focusRegion([15, 52], 4.5)}>Europe</button>
-				<button type="button" onclick={() => focusRegion([112, 24], 3.8)}>East Asia</button>
+				{#if !linked}
+					<button type="button" onclick={() => focusRegion([15, 52], 4.5)}>Europe</button>
+					<button type="button" onclick={() => focusRegion([112, 24], 3.8)}>East Asia</button>
+				{/if}
 				<button type="button" onclick={() => adjustZoom(1.5)}>Zoom in</button>
 				<button type="button" onclick={() => adjustZoom(1 / 1.5)}>Zoom out</button>
-				<button type="button" onclick={resetZoom}>Reset</button>
+				<button type="button" onclick={resetZoom}>{linked ? 'Reset map view' : 'Reset'}</button>
 			</div>
 		{/if}
 		<div class="map-canvas">
+		<!-- Delegate ocean/background dismissal; interactive country descendants own activation. -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<svg
 			bind:this={svgElement}
 			viewBox="0 0 {width} {mapHeight}"
 			class="world-map"
-			aria-labelledby="affordability-map-title affordability-map-description"
+			role="group"
+			aria-labelledby={`${titleId} ${descriptionId}`}
+			onclick={mapBackgroundClick}
+			onkeydown={mapKey}
+			onmousedowncapture={interruptCamera}
+			onwheelcapture={interruptCamera}
+			ontouchstartcapture={interruptCamera}
 		>
-			<title id="affordability-map-title">Change in Big Macs affordable per day from {shownStart} to {shownEnd}</title>
-			<desc id="affordability-map-description">
+			<title id={titleId}>Change in Big Macs affordable per day from {shownStart} to {shownEnd}</title>
+			<desc id={descriptionId}>
 				Countries are colored by the change in Big Macs that a day of local GDP per capita can buy. Green means easier to afford; pink means harder. Grey marks missing data. Focus or hover a country for details.
 			</desc>
 			<defs>
 				<pattern
-					id="euro-member-hatch"
+					id={hatchId}
 					width={7 / zoomTransform.k}
 					height={7 / zoomTransform.k}
 					patternUnits="userSpaceOnUse"
@@ -589,19 +723,24 @@
 							class="country-shape"
 							data-country={country.name}
 							class:interactive={focusable}
+							class:selected={!!selectionColor(country.name)}
+							class:linked-hover={linked?.hoveredCountry === country.name}
 							d={geoPath(country.feature) ?? ''}
-							style:fill={country.isEuroMember ? 'url(#euro-member-hatch)' : fillFor(country)}
+							style:fill={country.isEuroMember ? `url(#${hatchId})` : fillFor(country)}
 							style:transition-delay="{country.isEuroMember ? 0 : fillDelay(country)}ms"
-							stroke={country.hasData || country.isEuroMember ? '#a9a59b' : '#d3d0c8'}
-							stroke-width={country.hasData || country.isEuroMember ? 0.65 : 0.5}
-							role={focusable ? 'img' : undefined}
-							tabindex={focusable ? 0 : -1}
-							aria-label={country.isEuroMember ? 'Part of the Euro area. See the Euro area marker.' : focusable ? entityLabel(country) : undefined}
+							stroke={selectionColor(country.name) ?? (country.hasData || country.isEuroMember ? '#a9a59b' : '#d3d0c8')}
+							stroke-width={selectionColor(country.name) ? 2 : country.hasData || country.isEuroMember ? 0.65 : 0.5}
+							role={focusable ? linked ? 'button' : 'img' : undefined}
+							aria-pressed={linked && focusable ? !!selectionColor(country.name) : undefined}
+							tabindex={focusable && mapEntityVisible(country) ? 0 : -1}
+							aria-label={country.isEuroMember ? `${country.name}. Part of the Euro area. See the Euro area marker.` : focusable ? entityLabel(country) : undefined}
 							onpointerenter={focusable ? (event) => (country.isEuroMember ? showMemberTip(event, country.name) : showPointerTip(event, country)) : undefined}
 							onpointermove={focusable ? (event) => (country.isEuroMember ? showMemberTip(event, country.name) : showPointerTip(event, country)) : undefined}
-							onpointerleave={focusable ? hideTip : undefined}
+							onpointerleave={focusable ? leaveCountry : undefined}
 							onfocus={focusable ? (event) => (country.isEuroMember ? showMemberTip(event, country.name) : showFocusTip(event, country)) : undefined}
-							onblur={focusable ? hideTip : undefined}
+							onblur={focusable ? leaveCountry : undefined}
+							onclick={linked && focusable ? (event) => country.isEuroMember ? clickMember(event, country.name) : clickCountry(event, country) : undefined}
+							onkeydown={(event) => countryKey(event, country, country.isEuroMember)}
 						/>
 					{/each}
 				</g>
@@ -615,16 +754,21 @@
 						<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 						<g
 							class="map-marker"
+							data-country={marker.name}
+							class:linked-hover={linked?.hoveredCountry === marker.name}
 							class:interactive={true}
 							transform="translate({point?.[0] ?? 0},{point?.[1] ?? 0})"
-							role="img"
-							tabindex="0"
+							role={linked ? 'button' : 'img'}
+							aria-pressed={linked ? !!selectionColor(marker.name) : undefined}
+							tabindex={mapEntityVisible(marker) ? 0 : -1}
 							aria-label={entityLabel(marker)}
 							onpointerenter={(event) => showPointerTip(event, marker)}
 							onpointermove={(event) => showPointerTip(event, marker)}
-							onpointerleave={hideTip}
+							onpointerleave={leaveCountry}
 							onfocus={(event) => showFocusTip(event, marker)}
-							onblur={hideTip}
+							onblur={leaveCountry}
+							onclick={linked ? (event) => clickCountry(event, marker) : undefined}
+							onkeydown={(event) => countryKey(event, marker)}
 						>
 							<g class="marker-detail" transform="scale({1 / zoomTransform.k})">
 								{#if overview}
@@ -640,8 +784,8 @@
 									r="6"
 									style:fill={fillFor(marker)}
 									style:transition-delay="{fillDelay(marker)}ms"
-									stroke="#fffdf8"
-									stroke-width="1.5"
+									stroke={selectionColor(marker.name) ?? '#fffdf8'}
+									stroke-width={selectionColor(marker.name) ? 3 : 1.5}
 								/>
 								<text x={labelDx} y={labelDy} text-anchor={labelAnchor}>{marker.name}</text>
 							</g>
@@ -679,16 +823,20 @@
 		{#if tip && tipDetails}
 			<div
 				class="map-tooltip"
+				class:pinned={pinnedTip}
 				class:flip-x={tip.flipX}
 				class:flip-y={tip.flipY}
 				style:left="{tip.x}px"
 				style:top="{tip.y}px"
-				role="tooltip"
+				role={pinnedTip ? 'region' : 'tooltip'}
+				aria-label={pinnedTip ? `${tipDetails.name} details` : undefined}
 			>
 				<strong>{tipDetails.name}</strong>
+				{#if pinnedTip}<button type="button" class="close-tooltip" onclick={closePinned} aria-label="Close country details">×</button>{/if}
 				{#if tipDetails.note}
 					<p>{tipDetails.note}</p>
-				{:else}
+				{/if}
+				{#if tipDetails.price}
 					<p><b>Big Mac local price:</b> {tipDetails.price}</p>
 					<p><b>GDP per capita per day:</b> {tipDetails.gdp}</p>
 					<p><b>Big Macs per day:</b> {tipDetails.bigMacs}</p>
@@ -721,11 +869,14 @@
 		<p>Affordability = how many Big Macs one day of GDP per capita buys (GDP per capita ÷ 365 ÷ local Big Mac price). GDP per capita is an average, not a wage.</p>
 		{#if storyMode}
 			<p>Hover or focus a country for details. The year and zoom controls unlock at the end of the story. Grey means no data.</p>
+		{:else if linked}
+			<p>Click or focus a country and press Enter to compare it across charts. Drag to pan; pinch or hold Ctrl/⌘ while scrolling to zoom. The map keeps available affordability values even for countries excluded from the shared comparison.</p>
 		{:else}
 			<p>Choose start and end years. Hover or focus a country for details. Use Europe or East Asia to zoom, drag to pan, pinch or hold Ctrl/⌘ while scrolling to zoom, and select Reset to return to the world view. Grey means no data.</p>
 		{/if}
 	</div>
 
+	{#if !linked}
 	<details class="map-table">
 		<summary>View affordability values as a table</summary>
 		<div class="table-scroll">
@@ -753,9 +904,22 @@
 			</table>
 		</div>
 	</details>
+	{/if}
 </figure>
 
 <style>
+	.affordability-frame.linked-mode { padding: 8px; border-radius: 15px; box-shadow: none; }
+	.linked-mode .map-head { min-height: 144px; padding: 14px 12px 10px; align-items: flex-start; }
+	.linked-mode .map-head h3 { font-size: 1.05rem; }
+	.linked-mode .map-stage { height: var(--linked-chart-height, 360px); padding: 0 6px; }
+	.linked-mode .map-canvas { height: 100%; width: 100%; min-width: 0; }
+	.linked-mode .world-map { height: 100%; }
+	.linked-mode .map-legend, .linked-mode .map-foot { padding: 12px 14px; }
+	.country-shape.linked-hover { stroke: #392b23; stroke-width: 2.5; }
+	.map-marker.linked-hover circle { stroke: #392b23; stroke-width: 3; }
+	.map-tooltip.pinned { left: 12px !important; top: auto !important; bottom: 12px; transform: none !important; width: calc(100% - 24px); max-width: 24rem; max-height: calc(100% - 60px); overflow: auto; pointer-events: auto; padding-right: 34px; }
+	.close-tooltip { position: absolute; right: 6px; top: 5px; background: transparent; border: 0; color: #392b23; font: inherit; font-size: 1.4rem; cursor: pointer; min-width: 28px; min-height: 28px; }
+	.close-tooltip:focus-visible { outline: 3px solid var(--tomato-contrast); outline-offset: 2px; }
 	.affordability-frame {
 		--paper: #fffdf8;
 		--rule: #efe9dc;

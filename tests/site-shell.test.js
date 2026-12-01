@@ -232,13 +232,14 @@ function assertRadiusNear(css, selector, expectedValues, tolerance, label) {
 	});
 }
 
-test('the five story sections keep their order and named anchors', () => {
+test('the five story sections keep their order before the directly accessible finale', () => {
 	const expectedSections = [
 		'introduction',
 		'price-rankings',
 		'affordability-map',
 		'inflation-comparison',
-		'conclusions'
+		'conclusions',
+		'explore'
 	];
 	const sections = elements.filter((element) => element.tagName === 'section');
 	const sectionIds = sections.map((section) => section.attributes.id);
@@ -256,7 +257,7 @@ test('the five story sections keep their order and named anchors', () => {
 		.filter((element) => element.tagName === 'a')
 		.map((element) => element.attributes.href ?? '')
 		.filter((href) => href.startsWith('#'));
-	for (const target of ['price-rankings', 'affordability-map', 'inflation-comparison', 'conclusions']) {
+	for (const target of ['price-rankings', 'affordability-map', 'inflation-comparison', 'conclusions', 'explore']) {
 		assert.ok(
 			fragmentLinks.includes('#' + target),
 			'The page navigation should link to #' + target

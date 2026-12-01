@@ -30,7 +30,7 @@ The affordability map measures how many Big Macs one day of GDP per capita buys 
 
 ## Adding a chart
 
-The three charts each have their own `.chart-region` in `src/routes/+page.svelte`. The price region holds `PriceStory`, which renders `PriceGuidedChart` beside the story and `BumpChart` below it. The affordability region holds `AffordabilityStory`, which renders `AffordabilityMap`. The inflation region holds `InflationComparison`. Add new chart components under `src/lib/components` and keep pure logic in `src/lib/*.ts`. Put browser-served assets or data under `static` and reference them using SvelteKit's `base` path when building URLs.
+The three charts each have their own `.chart-region` in `src/routes/+page.svelte`. The price region holds `PriceStory`, which renders `PriceGuidedChart` beside the story and `BumpChart` below it. The affordability region holds `AffordabilityStory`, which renders `AffordabilityMap`. The inflation region holds `InflationStory`, containing the guided chart and `InflationComparison`. `CombinedExploration` adds controlled instances of all three exploratory charts after the takeaways. Add new chart components under `src/lib/components` and keep pure logic in `src/lib/*.ts`. Put browser-served assets or data under `static` and reference them using SvelteKit's `base` path when building URLs.
 
 ## Scrollytelling with `Scroll.svelte`
 
@@ -51,6 +51,36 @@ Import the shared container from `$lib/components/Scroll.svelte`. It follows the
 - Call `scrollToProgress(value)` on the component instance (`bind:this`) to jump to a point in the story.
 
 `AffordabilityStory.svelte` and `PriceStory.svelte` are complete examples.
+
+## Combined exploration
+
+The final **Explore** section follows the takeaways and links all three charts.
+Its shared controls offer only 2004–2024, require an end year after the start
+year, and compare countries with valid USD price, affordability, and CPI data
+in every year of the chosen window. The default window has 34 comparable
+countries; coverage notes explain the exclusions. Price ranks still count the
+full selected region. The map retains other available affordability values.
+
+Select up to eight countries from a chart, the searchable picker, or the
+combined sortable table. The country in focus drives the map camera and the
+inflation detail trend. Map clicks pin country details; Escape or the close
+button dismisses them. Region changes and unavailable data clear affected
+selections with an explanation. **Reset map view** changes only the camera;
+**Reset all** restores all shared defaults. Earlier explorations remain independent.
+
+The [behavior contract and implementation plan](docs/combined-exploration.md)
+record the agreed feature. For browser validation, run `npm test`, start a fresh
+`npm run preview` server, and in another terminal run:
+
+```sh
+node scripts/check_combined_browser.mjs
+node scripts/check_combined_review.mjs
+```
+
+This optional local check requires Chrome/Chromium and saves screenshots under
+`docs/screenshots/`. Set `BROWSER_EXECUTABLE` if Chrome is installed elsewhere.
+Restart the preview server after rebuilding, so its asset manifest matches the
+current build. CI runs the dependency-free Node contracts and static build.
 
 ## GitHub Pages
 

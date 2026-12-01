@@ -4,6 +4,7 @@
 	import AffordabilityStory from '$lib/components/AffordabilityStory.svelte';
 	import InflationStory from '$lib/components/InflationStory.svelte';
 	import PriceStory from '$lib/components/PriceStory.svelte';
+	import CombinedExploration from '$lib/components/CombinedExploration.svelte';
 	import { PRICE_END, PRICE_START, PRICE_TAKEAWAY } from '$lib/priceStory';
 </script>
 
@@ -30,6 +31,7 @@
 				<a href="#affordability-map">Affordability</a>
 				<a href="#inflation-comparison">Inflation</a>
 				<a href="#conclusions">Takeaways</a>
+				<a href="#explore">Explore</a>
 			</nav>
 
 			<a class="nav-cta" href="https://github.com/theeconomist/big-mac-data">
@@ -342,6 +344,14 @@
 				</p>
 			</div>
 		</section>
+		<section class="explore-section" id="explore" aria-labelledby="explore-heading">
+			<div class="explore-inner">
+				<p class="section-label"><span class="chapter-word">YOUR TURN · EXPLORE</span></p>
+				<h2 id="explore-heading">Put all three stories side by side.</h2>
+				<p class="explore-deck">Choose a time window, region, and countries to compare prices, affordability, and inflation together.</p>
+				<CombinedExploration />
+			</div>
+		</section>
 	</main>
 
 	<footer class="site-footer">
@@ -363,6 +373,11 @@
 </div>
 
 <style>
+	.explore-section { padding-block: 5rem; background: var(--canvas); }
+	.explore-inner { width: min(100% - 3rem, 96rem); margin-inline: auto; }
+	.explore-section h2 { color: var(--ink); font-family: var(--display); font-size: clamp(1.8rem, 3vw, 2.8rem); line-height: 1.15; margin-block: .7rem 1rem; }
+	.explore-deck { max-width: 46rem; color: var(--muted); line-height: 1.6; margin-bottom: 2rem; }
+	@media (max-width: 650px) { .explore-inner { width: calc(100% - 2rem); } .explore-section { padding-block: 3rem; } }
 	.price-inner,
 	.affordability-inner,
 	.inflation-inner {
