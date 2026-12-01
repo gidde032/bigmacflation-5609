@@ -368,15 +368,30 @@
 		return () => observer.disconnect();
 	});
 
+	let linkedMode = $derived(!!linked);
+	let listDimensions = $state({ width: 0, height: 0 });
+	$effect(() => {
+		if (!linkedMode || !countryChart) return;
+		const observer = new ResizeObserver(([entry]) => {
+			listDimensions = { width: entry.contentRect.width, height: entry.contentRect.height };
+		});
+		observer.observe(countryChart);
+		return () => observer.disconnect();
+	});
+
+	let lastRevealKey = '';
 	$effect(() => {
 		if (!linked || !countryChart) return;
 		const country = linked.selectedCountry;
-		// Reconcile bar position when the window, region, or result ordering changes.
-		void [startYear, endYear, region, results];
+		// Hover recreates the linked object and result array. Reveal only for actual
+		// selection/window/region/reset or viewport changes, preserving manual browsing.
+		const revealKey = JSON.stringify([country, startYear, endYear, region, linked.resetVersion, listDimensions.width, listDimensions.height, results.map((row) => row.country)]);
+		if (revealKey === lastRevealKey) return;
+		lastRevealKey = revealKey;
 		const container = countryChart;
 		// A selection from another chart reveals just its bar; the document stays put.
 		void tick().then(() => untrack(() => {
-			if (!container.isConnected) return;
+			if (!container.isConnected || lastRevealKey !== revealKey) return;
 			if (!country) {
 				container.scrollTop = 0;
 				return;
@@ -1019,7 +1034,7 @@
 	.linked .details,
 	.linked .selection-prompt {
 		position: relative;
-		flex: 0 0 clamp(220px, calc(var(--linked-panel-height, 520px) * .48), 260px);
+		flex: 0 0 clamp(235px, calc(var(--linked-panel-height, 520px) * .52), 280px);
 		box-sizing: border-box;
 		min-height: 0;
 		border-top: 1px solid #e6d4aa;

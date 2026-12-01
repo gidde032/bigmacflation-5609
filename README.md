@@ -86,9 +86,10 @@ record the agreed feature; the [ratified revision](docs/combined-exploration-rev
 ```sh
 node scripts/check_combined_browser.mjs
 node scripts/check_combined_review.mjs
+node scripts/check_combined_revision_review.mjs
 ```
 
-This optional local check requires Chrome/Chromium and saves screenshots under
+These optional local checks require Chrome/Chromium and saves screenshots under
 `docs/screenshots/`. Set `BROWSER_EXECUTABLE` if Chrome is installed elsewhere.
 Restart the preview server after rebuilding, so its asset manifest matches the
 current build. CI runs the dependency-free Node contracts and static build.

@@ -26,6 +26,9 @@ test('README coverage and verification promises match the delivered comparison',
 	assert.ok(readme.includes(`${coverage(rows, cpi, 2004, 2024).length} comparable countries`));
 	assert.ok(readme.includes('node scripts/check_combined_browser.mjs'));
 	assert.ok(readme.includes('node scripts/check_combined_review.mjs'));
+	assert.ok(readme.includes('node scripts/check_combined_revision_review.mjs'));
+	assert.ok(readme.includes('Select one country'));
+	assert.ok(!readme.includes('Select up to eight countries'));
 });
 
 test('every permitted window has complete common data, and regions partition that population', () => {

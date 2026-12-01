@@ -65,7 +65,8 @@
 			const style = getComputedStyle(document.documentElement);
 			const anchorTop = parseFloat(style.scrollPaddingTop) + (parseFloat(getComputedStyle(section).scrollMarginTop) || 0);
 			const overhead = grid.getBoundingClientRect().top - section.getBoundingClientRect().top;
-			panelHeight = Math.max(380, Math.floor(window.innerHeight - anchorTop - overhead - 8));
+			// Stacked layouts can scroll; keep their charts readable on short screens.
+			panelHeight = window.innerWidth < 1200 ? 540 : Math.max(380, Math.floor(window.innerHeight - anchorTop - overhead - 8));
 		};
 		const observer = new ResizeObserver(measure);
 		for (const element of section.querySelectorAll('.explore-intro, .shared-controls, .selection-summary, .explore-help')) observer.observe(element);
