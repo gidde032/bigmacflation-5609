@@ -265,6 +265,12 @@
 		transitionTo(d3.zoomIdentity);
 	}
 
+	function resetMapView() {
+		pinnedTip = false;
+		tip = null;
+		resetZoom();
+	}
+
 	// Story mode (steps 1–4 and step 5 stage a) always shows 2004 → 2024. Explore mode keeps the
 	// reader's own years, so they come back when the reader returns to step 5.
 	let storyMode = $derived(storyStep !== null);
@@ -693,7 +699,7 @@
 				{/if}
 				<button type="button" onclick={() => adjustZoom(1.5)}>Zoom in</button>
 				<button type="button" onclick={() => adjustZoom(1 / 1.5)}>Zoom out</button>
-				<button type="button" onclick={resetZoom}>{linked ? 'Reset map view' : 'Reset'}</button>
+				<button type="button" onclick={linked ? resetMapView : resetZoom}>{linked ? 'Reset map view' : 'Reset'}</button>
 			</div>
 		{/if}
 		<div class="map-canvas">

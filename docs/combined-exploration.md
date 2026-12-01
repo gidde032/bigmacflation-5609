@@ -36,8 +36,8 @@ and acceptance viewports.
 - Region changes zoom the map to the region; a selected country takes camera
   priority. With no selected country, clearing selection returns to the region or
   world. Year changes alone preserve the manual camera. Pan/zoom is local and
-  survives until the next explicit country/region action. Reset map view only
-  resets the camera; Reset all resets the shared interface and camera.
+  survives until the next explicit country/region action. Reset map view resets
+  the camera and dismisses map details, preserving selection and the other charts; Reset all resets the shared interface and camera.
 - Selection from any chart or the table zooms and opens a pinned map tooltip
   that survives camera movement. Escape, an accessible close button, or map-background clicking dismisses
   details only; selecting another country replaces them. Dragging must not select countries.

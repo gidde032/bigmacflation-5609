@@ -56,13 +56,26 @@ Final local verification:
 - Select Japan at 1440×900, then shrink to 1366×768: its bar and trend remain
   visible, and local bar reveal does not scroll the page.
 - Close map details with Escape, the close button, or background clicking.
-  Selection and the trend remain. Reset map view retains selection/details;
+  Selection and the trend remain. Reset map view dismisses its tooltip while
+  retaining selection and both other charts;
   Reset all restores defaults and the list position.
 - Change years/regions. To check coverage loss, select Russia with end year
   2022, then extend to 2024: selection clears with an explanation while the
   camera stays put. Inspect excluded/Euro-member places for useful information.
 - Inspect annual point values by hover/focus/tap; check map dragging/pinch,
   table sorting, mobile charts, and the earlier independent explorations.
+
+## Post-preview reset-map adjustment
+
+The user requested that pressing Reset map view dismiss the map tooltip while
+leaving selection and the price/inflation charts unchanged. Its dedicated
+handler closes local map details and resets the camera without changing shared
+selection or hover state. The existing reset-map browser regression now checks
+tooltip dismissal, the world camera, unchanged selection, identical price and
+inflation chart content, and unchanged inflation-list scroll position. The updated reset assertion failed
+against the previous behavior and passes after the change. Local type/build
+checks and all 33 tests pass; all 12 map/selection regressions and four bar
+scroll/resize regressions pass against the refreshed preview.
 
 ## Original implementation review (4d5da26; historical)
 

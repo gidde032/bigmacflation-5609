@@ -26,7 +26,8 @@ offscreen detail trend, and shared controls above the viewport.
   a country, replace the detail trend, or move the map camera.
 - Escape, tooltip close, or map-background click dismisses map details only.
   Selection remains. A new country selection opens its details. Reset map view
-  preserves selection and details while resetting the camera.
+  preserves selection and the other charts while closing map details and
+  resetting the camera (updated by the user after preview approval).
 - Shared controls contain only Start year, End year, Region, and Reset all.
   Remove country search, selection picker, focus picker, selection chips, and
   Clear selection. A noninteractive selected-country label is permitted.

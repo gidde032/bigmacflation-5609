@@ -75,8 +75,8 @@ reveal the selected country. Smaller screens use stacked charts.
 
 Escape, the map close button, or map-background clicking dismisses country
 details while keeping selection. Region changes and unavailable data clear
-affected selection with an explanation. **Reset map view** changes only the
-camera; **Reset all** restores all shared defaults. Earlier explorations remain
+affected selection with an explanation. **Reset map view** resets the camera and dismisses its tooltip while
+preserving selection and the other charts; **Reset all** restores all shared defaults. Earlier explorations remain
 independent.
 
 The [behavior contract and implementation plan](docs/combined-exploration.md)
@@ -89,7 +89,7 @@ node scripts/check_combined_review.mjs
 node scripts/check_combined_revision_review.mjs
 ```
 
-These optional local checks require Chrome/Chromium and saves screenshots under
+These optional local checks require Chrome/Chromium and save screenshots under
 `docs/screenshots/`. Set `BROWSER_EXECUTABLE` if Chrome is installed elsewhere.
 Restart the preview server after rebuilding, so its asset manifest matches the
 current build. CI runs the dependency-free Node contracts and static build.

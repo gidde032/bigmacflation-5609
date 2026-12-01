@@ -38,10 +38,16 @@ try {
 		await reset();await choose('explore-end',2022);await selectCountry('Russia');await b.wait(550);
 		const before=await camera();await choose('explore-end',2024);await b.wait(550);assert.equal(await camera(),before);
 	});
-	await run('Reset map view preserves pinned details and selection (skeptic, MEDIUM)', async()=> {
+	await run('Reset map view dismisses details while preserving selection and both other charts (user revision)', async()=> {
 		await reset();await pin();
+		const otherCharts = () => b.evaluate(`JSON.stringify(['.bump-frame','.inflation-box'].map(selector=>document.querySelector('${root} '+selector).innerHTML))`);
+		const before = await otherCharts();
+		const barScroll = await b.evaluate(`document.querySelector('${root} .country-chart').scrollTop`);
 		await b.evaluate(`Array.from(document.querySelectorAll('${root} button')).find(el=>el.textContent==='Reset map view').click()`);await b.wait(550);
-		assert.ok(await b.evaluate(`!!document.querySelector('${root} .map-tooltip.pinned') && document.querySelector('${root} .selection-summary').dataset.selectedCountry==='Japan'`));
+		assert.ok(await b.evaluate(`!document.querySelector('${root} .map-tooltip') && document.querySelector('${root} .selection-summary').dataset.selectedCountry==='Japan'`));
+		assert.equal(await camera(),'translate(0,0) scale(1)');
+		assert.equal(await otherCharts(),before,'price and inflation content remain unchanged');
+		assert.equal(await b.evaluate(`document.querySelector('${root} .country-chart').scrollTop`),barScroll);
 	});
 	await run('Map background click dismisses pinned details (skeptic, MEDIUM)', async()=> {
 		await reset();await pin();
