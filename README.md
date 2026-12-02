@@ -30,7 +30,7 @@ The affordability map measures how many Big Macs one day of GDP per capita buys 
 
 ## Adding a chart
 
-The three charts each have their own `.chart-region` in `src/routes/+page.svelte`. The price region holds `PriceStory`, which renders `PriceGuidedChart` beside the story and `BumpChart` below it. The affordability region holds `AffordabilityStory`, which renders `AffordabilityMap`. The inflation region holds `InflationComparison`. Add new chart components under `src/lib/components` and keep pure logic in `src/lib/*.ts`. Put browser-served assets or data under `static` and reference them using SvelteKit's `base` path when building URLs.
+The three charts each have their own `.chart-region` in `src/routes/+page.svelte`. The price region holds `PriceStory`, which renders `PriceGuidedChart` beside the story and `BumpChart` below it. The affordability region holds `AffordabilityStory`, which renders `AffordabilityMap`. The inflation region holds `InflationStory`, containing the guided chart and `InflationComparison`. `CombinedExploration` adds controlled instances of all three exploratory charts after the takeaways. Add new chart components under `src/lib/components` and keep pure logic in `src/lib/*.ts`. Put browser-served assets or data under `static` and reference them using SvelteKit's `base` path when building URLs.
 
 ## Scrollytelling with `Scroll.svelte`
 
@@ -51,6 +51,48 @@ Import the shared container from `$lib/components/Scroll.svelte`. It follows the
 - Call `scrollToProgress(value)` on the component instance (`bind:this`) to jump to a point in the story.
 
 `AffordabilityStory.svelte` and `PriceStory.svelte` are complete examples.
+
+## Combined exploration
+
+The final **Explore** section follows the takeaways and links all three charts.
+Its shared controls offer only 2004–2024, require an end year after the start
+year, and compare countries with valid USD price, affordability, and CPI data
+in every year of the chosen window. The default window has 34 comparable
+countries; coverage notes explain the exclusions. Price ranks still count the
+full selected region. The map retains other available affordability values.
+
+Select one country by clicking a price line/name, map country/marker, inflation
+bar, or table country. Clicking another replaces it; clicking the selected
+country again clears it. Selection highlights all three charts, zooms the map
+and opens its details, and shows the country's inflation trend. Hover provides
+temporary shared emphasis without changing selection or the camera.
+
+At 100% zoom, the combined charts, short descriptions, inflation trend, and
+Start year / End year / Region / Reset all controls fit one desktop viewport
+(target 1366 × 768, also checked at 1280 × 800 and 1440 × 900). The price chart
+shows every rank; the inflation bars scroll within their panel and automatically
+reveal the selected country. Smaller screens use stacked charts.
+
+Escape, the map close button, or map-background clicking dismisses country
+details while keeping selection. Region changes and unavailable data clear
+affected selection with an explanation. **Reset map view** resets the camera and dismisses its tooltip while
+preserving selection and the other charts; **Reset all** restores all shared defaults. Earlier explorations remain
+independent.
+
+The [behavior contract and implementation plan](docs/combined-exploration.md)
+record the agreed feature; the [ratified revision](docs/combined-exploration-revision.md) describes the latest edits. For browser validation, run `npm test`, start a fresh
+`npm run preview` server, and in another terminal run:
+
+```sh
+node scripts/check_combined_browser.mjs
+node scripts/check_combined_review.mjs
+node scripts/check_combined_revision_review.mjs
+```
+
+These optional local checks require Chrome/Chromium and save screenshots under
+`docs/screenshots/`. Set `BROWSER_EXECUTABLE` if Chrome is installed elsewhere.
+Restart the preview server after rebuilding, so its asset manifest matches the
+current build. CI runs the dependency-free Node contracts and static build.
 
 ## GitHub Pages
 

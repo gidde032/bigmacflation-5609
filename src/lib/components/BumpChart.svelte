@@ -5,32 +5,50 @@
 	import type { Row, Point, Series } from '$lib/bumpData';
 	import { addDollarPrice, filterByRegion, inWindow, loadRows, rankByYear, toSeries } from '$lib/bumpData';
 	import { HIGHLIGHT_COLORS, PRICE_END, PRICE_START, type FeaturedCountry } from '$lib/priceStory';
+	import { validPrice, type ExplorationRow, type LinkedChartState } from '$lib/exploration';
 
 	type Props = {
 		/** Countries selected on load, each with a fixed highlight colour slot. */
 		featured?: FeaturedCountry[];
+		linked?: LinkedChartState;
+		dataRows?: ExplorationRow[];
+		onCountryToggle?: (country: string) => void;
+		onCountryHover?: (country: string | null) => void;
 	};
 
-	let { featured = [] }: Props = $props();
+	let { featured = [], linked, dataRows, onCountryToggle, onCountryHover }: Props = $props();
+	const instanceId = $props.id();
+	const titleId = `${instanceId}-bump-title`;
+	const tooltipId = `${instanceId}-bump-tooltip`;
+	const regionId = `${instanceId}-bump-region`;
 	// The preselection applies once, at load; the reader's picks take over after that.
 	const initialFeatured = untrack(() => featured);
 
-	const width = 720;
-	const margin = { top: 34, right: 104, bottom: 14, left: 104 };
-	const innerWidth = width - margin.left - margin.right;
+	let stageWidth = $state(360);
+	let stageHeight = $state(400);
+	let width = $derived(linked ? stageWidth : 720);
+	let margin = $derived(linked
+		? { top: 30, right: 110, bottom: 12, left: 28 }
+		: { top: 34, right: 104, bottom: 14, left: 104 });
+	let innerWidth = $derived(Math.max(1, width - margin.left - margin.right));
 	const rowHeight = 19;
 	const minRows = 8;
 	const fullRanks = 38;
-	const chartStartYear = PRICE_START;
-	const chartLastYear = PRICE_END;
+	let chartStartYear = $derived(linked?.startYear ?? PRICE_START);
+	let chartLastYear = $derived(linked?.endYear ?? PRICE_END);
 	const greyLine = '#a29d90';
 	const highlightColors = HIGHLIGHT_COLORS;
 
 	let rows = $state<Row[]>([]);
 	let selectedRegion = $state('All');
-	let highlighted = $state(new Set<string>(initialFeatured.map((f) => f.name)));
+	let ownHighlighted = $state(new Set<string>(initialFeatured.map((f) => f.name)));
+	let highlighted = $derived(linked
+		? new Set(linked.selectedCountry ? [linked.selectedCountry] : [])
+		: ownHighlighted);
+	let shownRegion = $derived(linked?.region ?? selectedRegion);
 
 	onMount(async () => {
+		if (linked) return;
 		try {
 			const data = await loadRows(base + '/data/bigmac_clean.csv');
 			rows = inWindow(data, chartStartYear, chartLastYear);
@@ -39,27 +57,33 @@
 		}
 	});
 
-	let ranked = $derived(rankByYear(filterByRegion(addDollarPrice(rows), selectedRegion)));
+	let sourceRows = $derived(inWindow(linked ? (dataRows ?? []).filter(validPrice) : rows, chartStartYear, chartLastYear));
+	let fullRanked = $derived(rankByYear(filterByRegion(addDollarPrice(sourceRows), shownRegion)));
+	// Restrict displayed countries only after ranking the entire reference region.
+	let ranked = $derived(linked
+		? fullRanked.filter((r) => linked.eligibleCountries.includes(r.name))
+		: fullRanked);
 
 	let series = $derived(toSeries(ranked));
 
 	let rowIndex = $derived(d3.index(ranked, (r) => r.name, (r) => r.date));
 
-	let countByYear = $derived(d3.rollup(ranked, (v) => v.length, (r) => r.date));
+	let countByYear = $derived(d3.rollup(fullRanked, (v) => v.length, (r) => r.date));
 
 	let regions = $derived(['All', ...[...new Set(rows.map((r) => r.region))].sort()]);
-
-	let points = $derived(series.flatMap((s) => s.points));
 
 	let x_scale = $derived.by(() => { 
 		return d3.scaleLinear([chartStartYear, chartLastYear], [0, innerWidth]);
 	});
 
-	let maxRank = $derived(d3.max(points, (p) => p.rank) ?? fullRanks);
+	let maxRank = $derived(d3.max(fullRanked, (p) => p.rank) ?? fullRanks);
 
-	let innerHeight = $derived((Math.max(maxRank, minRows) - 1) * rowHeight);
+	let innerHeight = $derived(linked
+		? Math.max(1, stageHeight - margin.top - margin.bottom)
+		: (Math.max(maxRank, minRows) - 1) * rowHeight);
 
 	let height = $derived(margin.top + innerHeight + margin.bottom);
+	let linkedLabelSize = $derived(Math.min(11, Math.max(9, innerHeight / Math.max(1, maxRank - 1) * 0.96)));
 
 	let y_scale = $derived(d3.scaleLinear([1, Math.max(maxRank, 2)], [0, innerHeight]));
 
@@ -80,6 +104,10 @@
 	let colorFull = $derived(highlighted.size >= highlightColors.length);
 
 	function toggle(name: string) {
+		if (linked) {
+			onCountryToggle?.(name);
+			return;
+		}
 		const next = new Set(highlighted);
 		if (next.has(name)) {
 			next.delete(name);
@@ -93,12 +121,13 @@
 			);
 			next.add(name);
 		}
-		highlighted = next;
+		ownHighlighted = next;
 	}
 
 	async function toggleByKey(e: KeyboardEvent, name: string) {
 		if (e.key === 'Escape') {
 			tip = null;
+			onCountryHover?.(null);
 			return;
 		}
 		if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -110,7 +139,8 @@
 	}
 
 	function colorOf(name: string) {
-		return highlighted.has(name) ? highlightColors[colorSlot.get(name) ?? 0] : greyLine;
+		const slot = linked ? 0 : colorSlot.get(name);
+		return highlighted.has(name) ? highlightColors[slot ?? 0] : greyLine;
 	}
 
 	let ordered = $derived(
@@ -118,6 +148,25 @@
 	);
 
 	let stage = $state<HTMLDivElement>();
+	let chartSvg = $state<SVGSVGElement>();
+
+	// Linked charts fit their entire rank range inside the measured panel. Measuring
+	// the SVG after layout keeps its units in CSS pixels, including label sizes.
+	$effect(() => {
+		if (!linked || !chartSvg) return;
+		const element = chartSvg;
+		const measure = () => {
+			const box = element.getBoundingClientRect();
+			if (box.width > 0 && box.height > 0) {
+				stageWidth = box.width;
+				stageHeight = box.height;
+			}
+		};
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		measure();
+		return () => observer.disconnect();
+	});
 
 	let tip = $state<{
 		x: number;
@@ -129,6 +178,7 @@
 	} | null>(null);
 
 	function showTip(e: PointerEvent, name: string) {
+		onCountryHover?.(name);
 		if (!stage) return;
 		const [x, y] = d3.pointer(e, stage); 
 		placeTip(x, y, name, yearAtPointer(e, name) ?? null);
@@ -159,17 +209,24 @@
 		const el = e.currentTarget as SVGGElement;
 		const path = el.querySelector('path');
 		if (!stage || !path || !el.matches(':focus-visible')) return;
+		onCountryHover?.(name);
 		const end = path.getPointAtLength(path.getTotalLength());
 		const screen = new DOMPoint(end.x, end.y).matrixTransform(path.getScreenCTM() ?? undefined);
 		const box = stage.getBoundingClientRect();
-		placeTip(screen.x - box.left, screen.y - box.top, name);
+		const x = screen.x - box.left, y = screen.y - box.top;
+		placeTip(
+			linked ? Math.max(20, Math.min(stage.clientWidth - 20, x)) : x,
+			linked ? Math.max(20, Math.min(stage.clientHeight - 20, y)) : y,
+			name
+		);
 	}
 
 	function hideTip(name: string) {
 		if (tip?.name === name) tip = null;
+		onCountryHover?.(null);
 	}
 
-	let hoveredName = $derived(tip?.name ?? null);
+	let hoveredName = $derived(linked?.hoveredCountry ?? tip?.name ?? null);
 
 	let hoverSeries = $derived(
 		hoveredName && !highlighted.has(hoveredName)
@@ -181,7 +238,16 @@
 		onclick: () => toggle(name),
 		onpointerenter: (e: PointerEvent) => showTip(e, name),
 		onpointermove: (e: PointerEvent) => showTip(e, name),
-		onpointerleave: () => (tip = null)
+		onpointerleave: () => hideTip(name)
+	});
+
+	// A filter/window change closes stale local tooltip content. Remote hover only
+	// changes the emphasis; it does not create a tooltip in this chart.
+	$effect(() => {
+		chartStartYear;
+		chartLastYear;
+		shownRegion;
+		if (untrack(() => !!linked)) tip = null;
 	});
 
 	const money = d3.format('$.2f');
@@ -219,7 +285,7 @@
 	}
 
 	let tipInfo = $derived.by(() => {
-		const s = series.find((d) => d.name === hoveredName);
+		const s = series.find((d) => d.name === tip?.name);
 		return s ? describe(s, tip?.year ?? undefined) : null;
 	});
 
@@ -228,28 +294,31 @@
 	);
 </script>
 
-<figure class="bump-frame" aria-labelledby="bump-chart-title">
+<figure class="bump-frame" class:linked={!!linked} aria-labelledby={titleId} style:--linked-label-size="{linkedLabelSize}px">
 	<figcaption class="bump-head">
 		<div class="bump-titles">
 			<p class="bump-overline">PRICE RANKINGS · {chartStartYear}–{chartLastYear}</p>
-			<h3 id="bump-chart-title">Where each Big Mac ranks, year by year</h3>
+			<h3 id={titleId}>{linked ? 'Big Mac price rank, year by year' : 'Where each Big Mac ranks, year by year'}</h3>
 		</div>
 
+		{#if !linked}
 		<div class="bump-control">
-			<label for="bump-region">Region</label>
+			<label for={regionId}>Region</label>
 			
-			<select id="bump-region" bind:value={selectedRegion} onchange={() => (tip = null)}>
+			<select id={regionId} bind:value={selectedRegion} onchange={() => (tip = null)}>
 				{#each regions as region (region)}
 					<option value={region}>{region}</option>
 				{/each}
 			</select>
 		</div>
+		{/if}
 	</figcaption>
 
 	<div class="bump-stage" bind:this={stage}>
 		<div class="bump-scroll">
 			<div class="bump-plot">
 				<svg
+					bind:this={chartSvg}
 					viewBox="0 0 {width} {height}"
 					role="group"
 					aria-label="Bump chart of Big Mac price rank by year, 1 is most expensive"
@@ -258,7 +327,7 @@
 						<g class="grid" aria-hidden="true">
 							{#each years as year (year)}
 								<line x1={x_scale(year)} x2={x_scale(year)} y1={-8} y2={innerHeight + 8} />
-								{#if year % 2 === 0}
+								{#if linked ? year === chartStartYear || year === chartLastYear || (year % 5 === 0 && year - chartStartYear >= 3 && chartLastYear - year >= 3) : year % 2 === 0}
 									<text class="year-label" x={x_scale(year)} y={-16} text-anchor="middle">{year}</text>
 								{/if}
 							{/each}
@@ -273,13 +342,15 @@
 							<g
 								class="country"
 								class:on
+								class:hovered={hoveredName === s.name}
+								data-country={s.name}
 								role="button"
 								tabindex="0"
 								aria-pressed={on}
 								aria-label={info
 									? `${s.name}, rank ${info.rank} of ${info.total} in ${info.year}`
 									: s.name}
-								aria-describedby={hoveredName === s.name ? 'bump-tooltip' : undefined}
+								aria-describedby={tip?.name === s.name ? tooltipId : undefined}
 								{...handlersFor(s.name)}
 								onkeydown={(e) => toggleByKey(e, s.name)}
 								onfocus={(e) => showTipOnFocus(e, s.name)}
@@ -345,7 +416,7 @@
 										x={x_scale(first.year) - (lateStart ? 8 : 13)}
 										y={y_scale(first.rank)}
 										dy="0.35em"
-										text-anchor="end">{s.name}</text
+										text-anchor="end">{linked ? first.rank : s.name}</text
 									>
 								{/if}
 								<text
@@ -367,7 +438,7 @@
 		{#if tip && tipInfo}
 			<div
 				class="tooltip"
-				id="bump-tooltip"
+				id={tooltipId}
 				role="tooltip"
 				class:flip-x={tip.flipX}
 				class:flip-y={tip.flipY}
@@ -393,6 +464,13 @@
 	</div>
 
 	<div class="bump-foot">
+		{#if linked}
+		<p>
+			Rank 1 is most expensive. Full {shownRegion === 'All' ? 'world' : shownRegion} reference,
+			including excluded countries.
+		</p>
+		<p class="bump-instructions">Hover for rank and price. Click a line or name to select; click again to clear.</p>
+		{:else}
 		<p>
 			Ranked by US-dollar price (local price ÷ exchange rate); 1 is the most expensive. A dot at a
 			line's end marks its last available year when data stop before {chartLastYear}.
@@ -401,11 +479,13 @@
 			Hover a line to see that year’s rank and price; click a line or name to highlight it (up to 8);
 			use Region to filter.
 		</p>
+		{/if}
 		{#if colorFull}
 			<p>All {highlightColors.length} highlight colors are in use. Click a highlighted line to free one.</p>
 		{/if}
 	</div>
 
+	{#if !linked}
 	<details class="bump-table">
 		<summary>View the latest ranks as a table</summary>
 		<div class="table-scroll">
@@ -443,6 +523,7 @@
 			</table>
 		</div>
 	</details>
+	{/if}
 </figure>
 
 <style>
@@ -464,6 +545,68 @@
 			radial-gradient(circle at 15px 15px, #8b6549 0 1px, transparent 1.7px);
 		background-size: 21px 19px;
 		box-shadow: 0 7px 0 rgb(80 53 31 / 16%), 0 10px 20px rgb(70 51 30 / 8%);
+	}
+
+	.bump-frame.linked {
+		height: var(--linked-panel-height, 520px);
+		box-sizing: border-box;
+		grid-template-rows: auto minmax(0, 1fr) auto;
+		padding: 8px;
+		border-radius: 15px;
+		box-shadow: none;
+	}
+
+	.linked .bump-head {
+		box-sizing: border-box;
+		align-items: start;
+		padding: 10px 12px 6px;
+	}
+
+	.linked .bump-stage {
+		min-height: 0;
+	}
+
+	.linked .bump-scroll {
+		height: 100%;
+		box-sizing: border-box;
+		overflow: hidden;
+	}
+
+	.linked .bump-plot {
+		height: 100%;
+		box-sizing: border-box;
+		min-width: 0;
+		padding: 0 6px;
+	}
+
+	.linked svg {
+		height: 100%;
+	}
+
+	.linked .label {
+		font-size: var(--linked-label-size, 10px);
+		stroke-width: 2px;
+	}
+
+	.linked .hit { stroke-width: 8; }
+
+	.linked .bump-foot {
+		padding: 8px 12px;
+		font-size: .68rem;
+		line-height: 1.35;
+		border-radius: 0 0 10px 10px;
+	}
+
+	.linked .bump-foot p + p {
+		margin-top: 4px;
+	}
+
+	.linked .tooltip {
+		max-width: min(15rem, calc(100% - 28px));
+	}
+
+	.country.hovered .line {
+		stroke-width: 3.6;
 	}
 
 	.bump-head,

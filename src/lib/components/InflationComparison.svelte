@@ -1,7 +1,19 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { base } from '$app/paths';
 	import * as d3 from 'd3';
+	import type { CpiRow, ExplorationRow, LinkedChartState } from '$lib/exploration';
+	import { HIGHLIGHT_COLORS } from '$lib/priceStory';
+
+	type Props = {
+		linked?: LinkedChartState;
+		cpiRows?: CpiRow[];
+		dataRows?: ExplorationRow[];
+		onCountryToggle?: (country: string) => void;
+		onCountryHover?: (country: string | null) => void;
+	};
+	let { linked, cpiRows = [], dataRows = [], onCountryToggle, onCountryHover }: Props = $props();
+	const instanceId = $props.id();
 
 	type MergedCsvRow = {
 		country: string;
@@ -53,24 +65,37 @@
 		reason: string;
 	};
 
-	let data = $state<Entry[]>([]);
-	let prices = $state<PriceEntry[]>([]);
-	let loading = $state(true);
+	let ownData = $state<Entry[]>([]);
+	let ownPrices = $state<PriceEntry[]>([]);
+	let ownLoading = $state(true);
 	let error = $state('');
 
-	let startYear = $state(2004);
-	let endYear = $state(2024);
-	let region = $state('All');
+	let ownStartYear = $state(2004);
+	let ownEndYear = $state(2024);
+	let ownRegion = $state('All');
 	let selectedCountry = $state('');
+	let startYear = $derived(linked?.startYear ?? ownStartYear);
+	let endYear = $derived(linked?.endYear ?? ownEndYear);
+	let region = $derived(linked?.region ?? ownRegion);
+	let loading = $derived(linked ? false : ownLoading);
+	let data = $derived<Entry[]>(linked
+		? cpiRows.filter((row) => Number.isFinite(row.local_price) && row.local_price > 0 && Number.isFinite(row.cpi_index) && row.cpi_index > 0)
+			.map((row) => ({ country: row.country, region: row.region, year: row.year, price: row.local_price, cpi: row.cpi_index }))
+		: ownData);
+	let prices = $derived<PriceEntry[]>(linked
+		? dataRows.map((row) => ({ country: row.name, region: row.region, year: row.date }))
+		: ownPrices);
 
 	onMount(async () => {
+		// The finale owns loading and errors; standalone charts retain their own request.
+		if (linked) return;
 		try {
 			const [mergedRows, priceRows] = await Promise.all([
 				d3.csv(base + '/data/bigmac_cpi_merged.csv', d3.autoType),
 				d3.csv(base + '/data/bigmac_clean.csv', d3.autoType)
 			]);
 
-			data = (mergedRows as unknown as MergedCsvRow[])
+			ownData = (mergedRows as unknown as MergedCsvRow[])
 				.filter(
 					(row) =>
 						row.country &&
@@ -88,7 +113,7 @@
 					cpi: row.cpi_index
 				}));
 
-			prices = (priceRows as unknown as BigMacCsvRow[])
+			ownPrices = (priceRows as unknown as BigMacCsvRow[])
 				.filter(
 					(row) =>
 						row.name &&
@@ -104,7 +129,7 @@
 		} catch {
 			error = 'Could not load the inflation data.';
 		} finally {
-			loading = false;
+			ownLoading = false;
 		}
 	});
 
@@ -115,12 +140,17 @@
 		...[...new Set(prices.map((row) => row.region))].sort((a, b) => a.localeCompare(b))
 	]);
 
-	let results = $derived.by(() => calculateResults(data, startYear, endYear, region));
+	let results = $derived.by(() => {
+		const calculated = calculateResults(data, startYear, endYear, region);
+		return linked ? calculated.filter((row) => linked.eligibleCountries.includes(row.country)) : calculated;
+	});
 
 	let maxRealChange = $derived(Math.max(1, ...results.map((row) => Math.abs(row.realChange))));
 
 	let selected = $derived(
-		results.find((row) => row.country === selectedCountry) ?? results[0]
+		linked
+			? results.find((row) => row.country === linked.selectedCountry)
+			: results.find((row) => row.country === selectedCountry) ?? results[0]
 	);
 
 	let selectedRows = $derived(
@@ -146,6 +176,58 @@
 			: []
 	);
 
+	type TrendMetric = 'bigMac' | 'cpi';
+	type TrendTip = {
+		country: string;
+		start: number;
+		end: number;
+		year: number;
+		metric: TrendMetric;
+		pinned: boolean;
+	};
+	let trendTip = $state<TrendTip | null>(null);
+	let trendTipPoint = $derived(
+		trendTip && trendTip.country === selected?.country && trendTip.start === startYear && trendTip.end === endYear
+			? trend.find((point) => point.year === trendTip?.year)
+			: undefined
+	);
+	// Reusing a year/point DOM node for another window must not resurrect an old tooltip.
+	$effect(() => {
+		const country = selected?.country;
+		const start = startYear;
+		const end = endYear;
+		if (trendTip && (trendTip.country !== country || trendTip.start !== start || trendTip.end !== end)) trendTip = null;
+	});
+
+	function showTrendPoint(point: TrendPoint, metric: TrendMetric, pinned = false) {
+		if (!selected || (trendTip?.pinned && !pinned)) return;
+		trendTip = { country: selected.country, start: startYear, end: endYear, year: point.year, metric, pinned };
+	}
+
+	function toggleTrendPoint(point: TrendPoint, metric: TrendMetric) {
+		if (trendTip?.pinned && trendTip.year === point.year && trendTip.metric === metric) trendTip = null;
+		else showTrendPoint(point, metric, true);
+	}
+
+	function trendPointKey(event: KeyboardEvent, point: TrendPoint, metric: TrendMetric) {
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			event.stopPropagation();
+			trendTip = null;
+		} else if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			toggleTrendPoint(point, metric);
+		}
+	}
+
+	function leaveTrendPoint(event: PointerEvent) {
+		if (!trendTip?.pinned && !(event.currentTarget as SVGCircleElement).matches(':focus')) trendTip = null;
+	}
+
+	function trendPointLabel(point: TrendPoint, metric: TrendMetric) {
+		return `${selected?.country}, ${point.year}, ${metric === 'bigMac' ? 'Big Mac' : 'CPI'} index ${number(point[metric])}. Activate for both index values.`;
+	}
+
 	let highest = $derived(Math.max(110, ...trend.map((row) => Math.max(row.bigMac, row.cpi))));
 
 	let lowest = $derived(Math.min(90, ...trend.map((row) => Math.min(row.bigMac, row.cpi))));
@@ -153,6 +235,23 @@
 	let yearTicks = $derived.by(() => getYearTicks(startYear, endYear));
 
 	let omittedGroups = $derived.by(() => getOmissionGroups(prices, data, startYear, endYear, region));
+
+	function isSelected(country: string) {
+		return linked ? linked.selectedCountry === country : selected?.country === country;
+	}
+
+	function selectionColor(country: string) {
+		return linked?.selectedCountry === country ? HIGHLIGHT_COLORS[0] : 'transparent';
+	}
+
+	function toggleCountry(country: string) {
+		if (linked) onCountryToggle?.(country);
+		else selectedCountry = country;
+	}
+
+	function hoverCountry(country: string | null) {
+		if (linked) onCountryHover?.(country);
+	}
 
 	function calculateResults(
 		rows: Entry[],
@@ -252,12 +351,65 @@
 		return ticks;
 	}
 
+	let countryChart = $state<HTMLDivElement>();
+	let trendStage = $state<HTMLDivElement>();
+	let trendSize = $state({ width: 360, height: 150 });
+	let plotLeft = $derived(linked ? 48 : 100);
+	let plotRight = $derived(linked ? trendSize.width - 14 : 630);
+	let plotTop = $derived(linked ? 12 : 35);
+	let plotBottom = $derived(linked ? trendSize.height - 30 : 245);
+
+	$effect(() => {
+		if (!linked || !trendStage) return;
+		const observer = new ResizeObserver(([entry]) => {
+			trendSize = { width: Math.max(220, entry.contentRect.width), height: Math.max(100, entry.contentRect.height) };
+		});
+		observer.observe(trendStage);
+		return () => observer.disconnect();
+	});
+
+	let linkedMode = $derived(!!linked);
+	let listDimensions = $state({ width: 0, height: 0 });
+	$effect(() => {
+		if (!linkedMode || !countryChart) return;
+		const observer = new ResizeObserver(([entry]) => {
+			listDimensions = { width: entry.contentRect.width, height: entry.contentRect.height };
+		});
+		observer.observe(countryChart);
+		return () => observer.disconnect();
+	});
+
+	let lastRevealKey = '';
+	$effect(() => {
+		if (!linked || !countryChart) return;
+		const country = linked.selectedCountry;
+		// Hover recreates the linked object and result array. Reveal only for actual
+		// selection/window/region/reset or viewport changes, preserving manual browsing.
+		const revealKey = JSON.stringify([country, startYear, endYear, region, linked.resetVersion, listDimensions.width, listDimensions.height, results.map((row) => row.country)]);
+		if (revealKey === lastRevealKey) return;
+		lastRevealKey = revealKey;
+		const container = countryChart;
+		// A selection from another chart reveals just its bar; the document stays put.
+		void tick().then(() => untrack(() => {
+			if (!container.isConnected || lastRevealKey !== revealKey) return;
+			if (!country) {
+				container.scrollTop = 0;
+				return;
+			}
+			const row = [...container.querySelectorAll<HTMLElement>('[data-country]')].find((item) => item.dataset.country === country);
+			if (!row) return;
+			const box = container.getBoundingClientRect(), item = row.getBoundingClientRect();
+			if (item.top < box.top) container.scrollTop += item.top - box.top;
+			else if (item.bottom > box.bottom) container.scrollTop += item.bottom - box.bottom;
+		}));
+	});
+
 	function x(year: number) {
-		return 100 + ((year - startYear) / (endYear - startYear)) * 530;
+		return plotLeft + ((year - startYear) / (endYear - startYear)) * (plotRight - plotLeft);
 	}
 
 	function y(value: number) {
-		return 245 - ((value - lowest) / (highest - lowest)) * 210;
+		return plotBottom - ((value - lowest) / (highest - lowest)) * (plotBottom - plotTop);
 	}
 
 	function points(type: 'bigMac' | 'cpi') {
@@ -273,11 +425,13 @@
 	}
 </script>
 
-<div class="inflation-box">
-	<h3>Did Big Macs outpace inflation?</h3>
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape') trendTip = null; }} />
+
+<div class="inflation-box" class:linked={!!linked} role="group" aria-labelledby={`${instanceId}-title`}>
+	<h3 id={`${instanceId}-title`}>Did Big Macs outpace inflation?</h3>
 
 	<p class="description">
-		Compare the change in Big Mac prices after accounting for general consumer price inflation.
+		{#if linked}Local Big Mac prices adjusted for general inflation.{:else}Compare the change in Big Mac prices after accounting for general consumer price inflation.{/if}
 	</p>
 
 	{#if loading}
@@ -285,10 +439,11 @@
 	{:else if error}
 		<p>{error}</p>
 	{:else}
+		{#if !linked}
 		<div class="filters">
 			<label>
 				Start Year
-				<select bind:value={startYear}>
+				<select bind:value={ownStartYear}>
 					{#each years as year}
 						<option value={year}>{year}</option>
 					{/each}
@@ -297,7 +452,7 @@
 
 			<label>
 				End Year
-				<select bind:value={endYear}>
+				<select bind:value={ownEndYear}>
 					{#each years as year}
 						<option value={year}>{year}</option>
 					{/each}
@@ -306,38 +461,49 @@
 
 			<label>
 				Region
-				<select bind:value={region}>
+				<select bind:value={ownRegion}>
 					{#each regions as item}
 						<option value={item}>{item}</option>
 					{/each}
 				</select>
 			</label>
 		</div>
+		{/if}
 
 		{#if startYear >= endYear}
 			<p>Please select an end year after the start year.</p>
 		{:else if results.length === 0}
 			<p>No matching country data is available for these years.</p>
 		{:else}
+			{#if !linked}
 			<p class="instructions">
 				<strong>How to explore:</strong> Select a time period and region. Click a country below to
 				see its price and inflation trends.
 			</p>
+			{/if}
 
 			<div class="legend">
-				<span><i class="red"></i> Big Mac price rose after inflation</span>
-				<span><i class="blue"></i> Big Mac price fell after inflation</span>
+				<span><i class="red"></i> {linked ? 'Rose after inflation' : 'Big Mac price rose after inflation'}</span>
+				<span><i class="blue"></i> {linked ? 'Fell after inflation' : 'Big Mac price fell after inflation'}</span>
 			</div>
 
 			<p class="metric-axis-label">Big Mac price change after inflation (%)</p>
 
-			<div class="country-chart" aria-label="Country real price changes">
-				{#each results as row}
+			<div class="country-chart" bind:this={countryChart} aria-label="Country real price changes">
+				{#each results as row (row.country)}
 					<button
 						class="country-row"
 						class:active={selected?.country === row.country}
-						aria-pressed={selected?.country === row.country}
-						onclick={() => (selectedCountry = row.country)}
+						class:picked={!!linked && isSelected(row.country)}
+						class:cross-hover={linked?.hoveredCountry === row.country}
+						data-country={row.country}
+						style:--selection-color={selectionColor(row.country)}
+						aria-pressed={isSelected(row.country)}
+						onclick={() => toggleCountry(row.country)}
+						onpointerenter={() => hoverCountry(row.country)}
+						onpointerleave={() => hoverCountry(null)}
+						onfocus={() => hoverCountry(row.country)}
+						onblur={() => hoverCountry(null)}
 						title={`${row.country}: ${signedPercent(row.realChange)} after inflation`}
 					>
 						<span class="country-name">{row.country}</span>
@@ -360,6 +526,7 @@
 				{/each}
 			</div>
 
+			{#if !linked}
 			{#if omittedGroups.length > 0}
 				<p class="note omissions">
 					<strong>Not shown:</strong>
@@ -370,25 +537,28 @@
 			{:else}
 				<p class="note omissions">No countries were left out for these years and region.</p>
 			{/if}
+			{/if}
 
-			<p class="note">
+			<p class="note bar-note">
+				{#if linked}Click a bar to select; click it again to clear.{:else}
 				Values show cumulative Big Mac price change after adjusting for cumulative CPI:
 				((price end / price start) / (CPI end / CPI start) - 1) × 100. Red means prices rose in real terms;
 				blue means they fell.
+				{/if}
 			</p>
 
 			{#if selected && trend.length > 0}
 				<div class="details">
-					<h3>{selected.country}: A closer look</h3>
+					<h3>{selected.country}: {linked ? 'Price and CPI trends' : 'A closer look'}</h3>
 
 					<div class="numbers">
 						<div>
-							<small>Big Mac price change</small>
+							<small>{linked ? 'Big Mac price' : 'Big Mac price change'}</small>
 							<strong>{signedPercent(selected.bigMacChange)}</strong>
 						</div>
 
 						<div>
-							<small>General inflation</small>
+							<small>{linked ? 'General CPI' : 'General inflation'}</small>
 							<strong>{signedPercent(selected.inflationChange)}</strong>
 						</div>
 
@@ -398,32 +568,33 @@
 						</div>
 					</div>
 
-					<p class="finding">
+					{#if !linked}<p class="finding">
 						Between {startYear} and {endYear}, Big Mac prices in {selected.country}
 						{#if selected.realChange > 0}
-							rose {number(selected.realChange)}% more than general prices.
+							rose {number(selected.realChange)}% after adjustment for general inflation.
 						{:else if selected.realChange < 0}
 							fell {number(Math.abs(selected.realChange))}% relative to general prices.
 						{:else}
 							kept pace with general prices.
 						{/if}
-					</p>
+					</p>{/if}
 
 					<div class="legend">
 						<span><i class="red"></i> Big Mac price index</span>
 						<span><i class="blue"></i> CPI index</span>
 					</div>
 
+					<div class="trend-stage" bind:this={trendStage}>
 					<svg
-						viewBox="0 0 680 310"
+						viewBox={linked ? `0 0 ${trendSize.width} ${trendSize.height}` : '0 0 680 310'}
 						class="line-chart"
-						role="img"
+						role="group"
 						aria-label={`Big Mac and CPI price trends for ${selected.country}`}
 					>
 						{#each [0, 1, 2, 3, 4] as step}
 							{@const value = lowest + ((highest - lowest) * step) / 4}
-							<line x1="100" y1={y(value)} x2="630" y2={y(value)} stroke="#ddd5c6" />
-							<text x="88" y={y(value) + 4} text-anchor="end" font-size="11">
+							<line x1={plotLeft} y1={y(value)} x2={plotRight} y2={y(value)} stroke="#ddd5c6" />
+							<text x={plotLeft - 8} y={y(value) + 4} text-anchor="end" font-size="11">
 								{number(value)}
 							</text>
 						{/each}
@@ -442,21 +613,32 @@
 							stroke-width="3"
 						/>
 
-						{#each trend as row}
-							<circle cx={x(row.year)} cy={y(row.bigMac)} r="4" fill="#c93935">
-								<title>{row.year}: Big Mac index {number(row.bigMac)}</title>
-							</circle>
-
-							<circle cx={x(row.year)} cy={y(row.cpi)} r="4" fill="#218b9d">
-								<title>{row.year}: CPI index {number(row.cpi)}</title>
-							</circle>
+						{#each trend as row (row.year)}
+							{#each ['bigMac', 'cpi'] as value}
+								{@const metric = value as TrendMetric}
+								<circle
+									class="trend-point"
+									class:inspected={!!trendTipPoint && trendTip?.year === row.year && trendTip.metric === metric}
+									cx={x(row.year)} cy={y(row[metric])} r="5"
+									fill={metric === 'bigMac' ? '#c93935' : '#218b9d'}
+									role="button" tabindex="0"
+									aria-label={trendPointLabel(row, metric)}
+									aria-describedby={trendTipPoint && trendTip?.year === row.year && trendTip.metric === metric ? `${instanceId}-trend-tooltip` : undefined}
+									onpointerenter={() => showTrendPoint(row, metric)}
+									onpointerleave={leaveTrendPoint}
+									onfocus={() => showTrendPoint(row, metric)}
+									onblur={() => (trendTip = null)}
+									onclick={() => toggleTrendPoint(row, metric)}
+									onkeydown={(event) => trendPointKey(event, row, metric)}
+								/>
+							{/each}
 						{/each}
 
 						{#each yearTicks as year}
-							<line x1={x(year)} y1="245" x2={x(year)} y2="250" stroke="#777" />
+							<line x1={x(year)} y1={plotBottom} x2={x(year)} y2={plotBottom + 5} stroke="#777" />
 							<text
 								x={x(year)}
-								y="270"
+								y={plotBottom + (linked ? 20 : 25)}
 								text-anchor={year === startYear ? 'start' : year === endYear ? 'end' : 'middle'}
 								font-size="12"
 							>
@@ -464,26 +646,47 @@
 							</text>
 						{/each}
 
-						<text x="28" y="140" transform="rotate(-90 28 140)" text-anchor="middle" font-size="12">
+						{#if !linked}<text x="28" y="140" transform="rotate(-90 28 140)" text-anchor="middle" font-size="12">
 							Index (start year = 100)
 						</text>
-						<text x="365" y="298" text-anchor="middle" font-size="12">Year</text>
+						<text x="365" y="298" text-anchor="middle" font-size="12">Year</text>{/if}
 					</svg>
+					</div>
 
-					<p class="note">
-						Both lines start at 100 in {startYear}. Hover over a point to see its value. Only years
-						with data are plotted.
+					{#if trendTipPoint && trendTip}
+						<div class="trend-tooltip" id={`${instanceId}-trend-tooltip`} role="tooltip">
+							<strong>{trendTip.country} · {trendTipPoint.year}</strong>
+							<span>Big Mac index: {number(trendTipPoint.bigMac)}</span>
+							<span>CPI index: {number(trendTipPoint.cpi)}</span>
+						</div>
+					{/if}
+
+					<p class="note trend-note">
+						{#if linked}Index: {startYear} = 100. Hover, focus or tap for values; Escape closes.{:else}
+						Both lines start at 100 in {startYear}. Hover, focus, or tap a point for both values.
+						Tap again or press Escape to close. Only years with data are plotted.
+						{/if}
 					</p>
 				</div>
+			{:else if linked}
+				<div class="selection-prompt"><h3>Price and CPI trends</h3><p>Select a country in any chart or the table to see its yearly Big Mac and CPI indices here.</p></div>
 			{/if}
 		{/if}
 	{/if}
 
-	<p class="source">
-		Sources: The Economist Big Mac Index and World Bank indicator FP.CPI.TOTL (2010 = 100).
-		Calculations use local-currency Big Mac prices. CPI represents general inflation, not food
-		inflation alone.
-	</p>
+	{#if linked}
+		<details class="methodology">
+			<summary>Calculation and sources</summary>
+			<p>Real price change = ((price end / price start) / (CPI end / CPI start) − 1) × 100. Red means prices rose after inflation; blue means they fell. Calculations use local-currency Big Mac prices.</p>
+			<p>Sources: The Economist Big Mac Index and World Bank indicator FP.CPI.TOTL (2010 = 100). CPI represents general inflation, not food inflation alone.</p>
+		</details>
+	{:else}
+		<p class="source">
+			Sources: The Economist Big Mac Index and World Bank indicator FP.CPI.TOTL (2010 = 100).
+			Calculations use local-currency Big Mac prices. CPI represents general inflation, not food
+			inflation alone.
+		</p>
+	{/if}
 </div>
 
 <style>
@@ -605,6 +808,30 @@
 		background: #fff0c4;
 	}
 
+	.country-row:focus-visible {
+		outline: 3px solid var(--tomato-contrast, #a8342d);
+		outline-offset: -3px;
+	}
+
+	.country-row.cross-hover {
+		background: #efe9dc;
+		box-shadow: inset 0 0 0 2px #5f5b51;
+	}
+
+	.country-row.picked {
+		border-left: 4px solid var(--selection-color);
+		padding-left: 5px;
+	}
+
+	.selection-prompt {
+		border-top: 2px solid #e6d4aa;
+		margin-top: 20px;
+		padding-top: 16px;
+		font-size: 0.8rem;
+		line-height: 1.6;
+		color: #6b665c;
+	}
+
 	.country-name {
 		font-size: 12px;
 		overflow-wrap: anywhere;
@@ -699,11 +926,215 @@
 		background: white;
 	}
 
+	.trend-point {
+		cursor: pointer;
+		stroke: transparent;
+		stroke-width: 16px;
+		pointer-events: all;
+	}
+
+	.trend-point:focus-visible,
+	.trend-point.inspected {
+		outline: 3px solid #29251f;
+		outline-offset: 2px;
+	}
+
+	.trend-tooltip {
+		display: grid;
+		gap: 3px;
+		margin: 8px 0;
+		padding: 10px 12px;
+		border: 1px solid #d4c7ac;
+		border-radius: 8px;
+		background: #fff0c4;
+		color: #29251f;
+		font-size: 0.75rem;
+		line-height: 1.5;
+	}
+
 	.source {
 		margin-top: 24px;
 		font-size: 11px;
 		color: #756e63;
 		line-height: 1.6;
+	}
+
+	.inflation-box.linked {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		height: var(--linked-panel-height, 520px);
+		min-width: 0;
+		min-height: 0;
+		padding: 12px;
+	}
+
+	.linked > h3 {
+		font-size: 1.05rem;
+		line-height: 1.25;
+		margin: 0 0 5px;
+	}
+
+	.linked .description {
+		font-size: .75rem;
+		line-height: 1.4;
+		margin: 0 0 7px;
+	}
+
+	.linked .country-chart {
+		flex: 1 1 0;
+		min-height: 70px;
+		max-height: none;
+		overscroll-behavior: contain;
+		scrollbar-width: thin;
+	}
+
+	.linked .country-row {
+		box-sizing: border-box;
+		grid-template-columns: minmax(85px, .95fr) minmax(0, 1fr) 62px;
+		gap: 5px;
+		min-height: 32px;
+		padding-top: 5px;
+		padding-bottom: 5px;
+	}
+
+	.linked .country-name,
+	.linked .value {
+		font-size: .7rem;
+	}
+
+	.linked .country-row.picked {
+		background: #fff0c4;
+		font-weight: 750;
+	}
+
+	.linked .country-row.picked .bar {
+		outline: 2px solid #392b23;
+		outline-offset: 1px;
+	}
+
+	.linked .legend {
+		gap: 7px;
+		font-size: .65rem;
+		line-height: 1.3;
+		margin: 0 0 6px;
+	}
+
+	.linked .metric-axis-label {
+		font-size: 10px;
+		margin-bottom: 5px;
+	}
+
+	.linked .bar-note {
+		margin: 5px 0 7px;
+		font-size: 10px;
+		line-height: 1.3;
+	}
+
+	.linked .details,
+	.linked .selection-prompt {
+		position: relative;
+		flex: 0 0 clamp(235px, calc(var(--linked-panel-height, 520px) * .52), 280px);
+		box-sizing: border-box;
+		min-height: 0;
+		border-top: 1px solid #e6d4aa;
+		margin: 0;
+		padding-top: 8px;
+	}
+
+	.linked .details {
+		display: grid;
+		grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+	}
+
+	.linked .details h3,
+	.linked .selection-prompt h3 {
+		font-size: .85rem;
+		line-height: 1.3;
+		margin: 0 0 5px;
+	}
+
+	.linked .selection-prompt p {
+		font-size: .8rem;
+		line-height: 1.5;
+		color: #6b665c;
+	}
+
+	.linked .numbers {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		margin: 0 0 6px;
+		gap: 5px;
+	}
+
+	.linked .numbers div {
+		padding: 5px 6px;
+	}
+
+	.linked .numbers small {
+		font-size: 10px;
+		margin-bottom: 3px;
+	}
+
+	.linked .numbers strong {
+		font-size: .8rem;
+	}
+
+	.linked .trend-stage {
+		min-width: 0;
+		min-height: 0;
+	}
+
+	.linked .line-chart {
+		height: 100%;
+	}
+
+	.linked .trend-note {
+		margin: 5px 0 0;
+		font-size: 10px;
+		line-height: 1.3;
+	}
+
+	.linked .trend-tooltip {
+		position: absolute;
+		z-index: 2;
+		left: 48px;
+		right: 8px;
+		bottom: 34px;
+		margin: 0;
+		padding: 7px 9px;
+		font-size: 11px;
+		pointer-events: none;
+	}
+
+	.methodology {
+		margin-top: 5px;
+		font-size: 10px;
+		line-height: 1.4;
+		color: #6b665c;
+	}
+
+	.methodology summary {
+		cursor: pointer;
+	}
+
+	.methodology summary:focus-visible {
+		outline: 3px solid var(--tomato-contrast, #a8342d);
+		outline-offset: 2px;
+	}
+
+	.methodology[open] {
+		position: absolute;
+		z-index: 3;
+		bottom: 10px;
+		left: 10px;
+		right: 10px;
+		max-height: 50%;
+		overflow: auto;
+		padding: 10px;
+		border: 1px solid #d4c7ac;
+		border-radius: 8px;
+		background: #fffdf7;
+		box-shadow: 0 3px 12px #392b2326;
 	}
 
 	@media (max-width: 650px) {

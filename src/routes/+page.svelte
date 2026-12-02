@@ -4,6 +4,7 @@
 	import AffordabilityStory from '$lib/components/AffordabilityStory.svelte';
 	import InflationStory from '$lib/components/InflationStory.svelte';
 	import PriceStory from '$lib/components/PriceStory.svelte';
+	import CombinedExploration from '$lib/components/CombinedExploration.svelte';
 	import { PRICE_END, PRICE_START, PRICE_TAKEAWAY } from '$lib/priceStory';
 </script>
 
@@ -30,6 +31,7 @@
 				<a href="#affordability-map">Affordability</a>
 				<a href="#inflation-comparison">Inflation</a>
 				<a href="#conclusions">Takeaways</a>
+				<a href="#explore">Explore</a>
 			</nav>
 
 			<a class="nav-cta" href="https://github.com/theeconomist/big-mac-data">
@@ -342,6 +344,16 @@
 				</p>
 			</div>
 		</section>
+		<section class="explore-section" id="explore" aria-labelledby="explore-heading">
+			<div class="explore-inner">
+				<div class="explore-intro">
+				<p class="section-label"><span class="chapter-word">YOUR TURN · EXPLORE</span></p>
+				<h2 id="explore-heading">Put all three stories side by side.</h2>
+				<p class="explore-deck">Compare price rankings, affordability, and inflation for one country at a time.</p>
+				</div>
+				<CombinedExploration />
+			</div>
+		</section>
 	</main>
 
 	<footer class="site-footer">
@@ -363,6 +375,13 @@
 </div>
 
 <style>
+	.explore-section { scroll-margin-top: -1rem; padding-block: .6rem 2rem; background: var(--canvas); }
+	.explore-inner { width: min(100% - 3rem, 96rem); margin-inline: auto; }
+	.explore-section h2 { color: var(--ink); font-family: var(--display); font-size: clamp(1.3rem, 2vw, 1.7rem); line-height: 1.15; margin-block: .15rem; }
+	.explore-intro { display: flex; align-items: baseline; gap: 1rem; margin-bottom: .4rem; }
+	.explore-intro .section-label { display: none; }
+	.explore-deck { color: var(--muted); font-size: .75rem; line-height: 1.4; margin-block: .2rem 0; }
+	@media (max-width: 650px) { .explore-inner { width: calc(100% - 2rem); } .explore-section { padding-block: 1rem 2rem; scroll-margin-top: 0; } .explore-intro { display: block; } }
 	.price-inner,
 	.affordability-inner,
 	.inflation-inner {
