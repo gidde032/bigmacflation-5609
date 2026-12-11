@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { base } from '$app/paths';
 	import * as d3 from 'd3';
@@ -10,6 +10,8 @@
 	import { bigMacsPerDay, change, colourValue, type AffordabilityRow } from '$lib/affordability';
 	import { validAffordability, type ExplorationRow, type LinkedChartState } from '$lib/exploration';
 	import { HIGHLIGHT_COLORS } from '$lib/priceStory';
+	import { HandTracking, type TrackingFrame } from '$lib/handTracking';
+	import { HandGestures, HandIdentity, HAND_CONNECTIONS, cameraPoint, pinchRatio, distance, midpoint, type Point, type GestureResult } from '$lib/handGestures';
 	import {
 		CALLOUTS,
 		CALLOUT_IN_MS,
@@ -157,10 +159,196 @@
 	let zoomBehavior: d3.ZoomBehavior<SVGSVGElement, unknown> | undefined;
 	let zoomReady = $state(false);
 	let reducedMotion = $state(false);
+	let selectedCountry = $state<string | null>(null);
+	let handHovered = $state<string | null>(null);
+	let figureElement: HTMLElement;
+	let videoElement: HTMLVideoElement;
+	let handCanvas: HTMLCanvasElement;
+	let enlargeButton = $state<HTMLButtonElement>();
+	let cameraEnabled = $state(false);
+	let cameraStatus = $state('');
+	let cameraError = $state('');
+	let gestureMode = $state<GestureResult['mode']>('idle');
+	let trackingFrames = $state(0);
+	let showSkeleton = $state(true);
+	let mapOpacity = $state(0.8);
+	let enlarged = $state(false);
+	let tracking: HandTracking | undefined;
+	let staleHands: ReturnType<typeof setTimeout> | undefined;
+	const gestures = new HandGestures();
+	const identities = new HandIdentity();
+	const gestureLabels = { idle: 'No hand detected — show an open hand', pointing: 'Pointing', pinching: 'Pinching — release to select', panning: 'Panning', zooming: 'Zooming', release: 'Release your pinch to continue' };
 	let pinnedTip = $state(false);
 	// A place tooltip keeps its entity, so its details follow the story stage while it stays open.
 	let tip = $state<{ x: number; y: number; flipX: boolean; flipY: boolean; entity?: Entity; details: TooltipDetails } | null>(null);
 	let tipDetails = $derived(tip ? (tip.entity ? tooltipDetails(entityFor(tip.entity.code, tip.entity.name)) : tip.details) : null);
+
+	function clearHands() {
+		clearTimeout(staleHands);
+		gestures.reset(); identities.reset(); handHovered = null; gestureMode = 'idle';
+		handCanvas?.getContext('2d')?.clearRect(0, 0, handCanvas.width, handCanvas.height);
+		if (!pinnedTip) hideTip();
+	}
+	function stopCamera(message = '') {
+		tracking?.stop(); clearHands(); cameraEnabled = false; cameraStatus = message;
+	}
+	function startCamera() {
+		if (storyMode || linked) return;
+		cameraError = ''; cameraEnabled = true; trackingFrames = 0;
+		tracking ??= new HandTracking(videoElement, base + '/handtracking', {
+			onState: (state) => {
+				cameraStatus = { camera: 'Waiting for camera permission…', model: 'Loading hand tracking…', running: '', paused: 'Tracking paused while this tab is hidden' }[state];
+			},
+			onFrame: trackingFrame,
+			onError: (message) => { stopCamera(); cameraError = message; }
+		});
+		void tracking.start();
+	}
+
+	function svgPoint(point: Point): Point | undefined {
+		const matrix = svgElement?.getScreenCTM();
+		if (!matrix || !handCanvas) return;
+		const box = handCanvas.getBoundingClientRect();
+		const result = new DOMPoint(box.left + point.x, box.top + point.y).matrixTransform(matrix.inverse());
+		return { x: result.x, y: result.y };
+	}
+	function handTarget(point: Point): MapCountry | MapMarker | null | undefined {
+		if (!svgElement) return;
+		const box = handCanvas.getBoundingClientRect();
+		if (point.x < 0 || point.y < 0 || point.x > box.width || point.y > box.height) return;
+		const target = document.elementFromPoint(box.left + point.x, box.top + point.y);
+		if (!target || !svgElement.contains(target)) return;
+		const element = target.closest('.country-shape.interactive, .map-marker');
+		if (!element) return null;
+		const name = element.getAttribute('data-country');
+		return markers.find((item) => item.name === name) ?? mapCountries.find((item) => item.name === name) ?? null;
+	}
+	function previewHand(point: Point | null) {
+		const entity = point ? handTarget(point) : null;
+		handHovered = entity?.name ?? null;
+		if (pinnedTip) return;
+		if (!entity || !point || !stage) { hideTip(); return; }
+		const box = handCanvas.getBoundingClientRect();
+		const parent = stage.getBoundingClientRect();
+		placeTip(box.left + point.x - parent.left, box.top + point.y - parent.top, entity);
+		if ('isEuroMember' in entity && entity.isEuroMember && tip) tip = { ...tip, entity: undefined, details: {
+			name: entity.name, note: 'Part of the Euro area. See the Euro area marker.', label: `${entity.name}. Part of the Euro area.`
+		} };
+	}
+	function applyHandGesture(result: GestureResult) {
+		gestureMode = result.mode;
+		if (result.mode === 'pointing') previewHand(result.cursor);
+		else { handHovered = null; hideTip(); }
+		const action = result.action;
+		if (!action || !svgElement || !zoomBehavior || storyMode || linked) return;
+		if (action.kind === 'select') {
+			const target = handTarget(action.point);
+			if (target) toggleStandalone(target, 'isEuroMember' in target && target.isEuroMember);
+			else if (target === null) closePinned();
+			return;
+		}
+		d3.select(svgElement).interrupt('map-zoom');
+		let transform = zoomTransform;
+		if (action.kind === 'pan') {
+			const from = svgPoint(action.from), to = svgPoint(action.to);
+			if (!from || !to) return;
+			transform = d3.zoomIdentity.translate(transform.x + to.x - from.x, transform.y + to.y - from.y).scale(transform.k);
+		} else {
+			const from = action.from.map(svgPoint), to = action.to.map(svgPoint);
+			if (!from[0] || !from[1] || !to[0] || !to[1]) return;
+			const span = distance(from[0], from[1]);
+			if (span < 12) return;
+			const oldCenter = midpoint(from[0], from[1]), center = midpoint(to[0], to[1]);
+			const anchor = transform.invert([oldCenter.x, oldCenter.y]);
+			const scale = Math.max(1, Math.min(8, transform.k * distance(to[0], to[1]) / span));
+			transform = d3.zoomIdentity.translate(center.x - anchor[0] * scale, center.y - anchor[1] * scale).scale(scale);
+		}
+		d3.select(svgElement).call(zoomBehavior.transform, zoomBehavior.constrain()(transform, mapExtent, mapExtent));
+	}
+	function trackingFrame(frame: TrackingFrame) {
+		if (!cameraEnabled || storyMode || linked || document.hidden) return;
+		clearTimeout(staleHands);
+		const box = handCanvas.getBoundingClientRect();
+		const video = { x: frame.width, y: frame.height }, viewport = { x: box.width, y: box.height };
+		if (!video.x || !video.y || !viewport.x || !viewport.y) return;
+		const hands = identities.identify(frame.landmarks.filter((landmarks) => landmarks.length === 21));
+		const mapped = hands.map((hand) => ({ ...hand, points: hand.landmarks.map((point) => cameraPoint(point, video, viewport)) }));
+		const result = gestures.update(mapped.map((hand) => {
+			const point = hand.points[8];
+			return { id: hand.id, point, pinchRatio: pinchRatio(hand.landmarks, video),
+				visible: point.x >= 0 && point.y >= 0 && point.x <= viewport.x && point.y <= viewport.y };
+		}), frame.time);
+		applyHandGesture(result);
+		trackingFrames++;
+		const ratio = window.devicePixelRatio || 1;
+		handCanvas.width = Math.round(box.width * ratio); handCanvas.height = Math.round(box.height * ratio);
+		const context = handCanvas.getContext('2d');
+		if (context) {
+			context.scale(ratio, ratio);
+			if (showSkeleton) for (const hand of mapped) {
+				context.lineWidth = 2; context.strokeStyle = '#6ee7dc'; context.fillStyle = '#fffdf8';
+				context.shadowColor = '#12342d'; context.shadowBlur = 3;
+				for (const [a, b] of HAND_CONNECTIONS) {
+					context.beginPath(); context.moveTo(hand.points[a].x, hand.points[a].y);
+					context.lineTo(hand.points[b].x, hand.points[b].y); context.stroke();
+				}
+				for (const point of hand.points) { context.beginPath(); context.arc(point.x, point.y, 2.5, 0, 2 * Math.PI); context.fill(); }
+			}
+			if (result.cursor) {
+				context.shadowBlur = 0; context.lineWidth = 3; context.strokeStyle = '#fffdf8';
+				context.fillStyle = result.mode === 'zooming' ? '#6d4a9b' : result.mode === 'panning' ? '#bc661e' : '#12664f';
+				context.beginPath(); context.arc(result.cursor.x, result.cursor.y, 10, 0, 2 * Math.PI); context.fill(); context.stroke();
+			}
+		}
+		staleHands = setTimeout(clearHands, 250);
+	}
+
+	async function setEnlarged(value: boolean) {
+		clearHands();
+		if (!value) { figureElement.hidePopover(); enlarged = false; await tick(); enlargeButton?.focus({ preventScroll: true }); return; }
+		enlarged = true;
+		await tick();
+		figureElement.showPopover();
+		figureElement.querySelector<HTMLButtonElement>('.enlarge-map')?.focus({ preventScroll: true });
+	}
+	$effect(() => {
+		if (!enlarged) return;
+		const overflow = document.documentElement.style.overflow;
+		document.documentElement.style.overflow = 'hidden';
+		const background: { element: HTMLElement; inert: boolean }[] = [];
+		let ancestor: HTMLElement = figureElement;
+		while (ancestor.parentElement && ancestor !== document.body) {
+			for (const sibling of ancestor.parentElement.children) {
+				if (sibling === ancestor || !(sibling instanceof HTMLElement)) continue;
+				background.push({ element: sibling, inert: sibling.inert }); sibling.inert = true;
+			}
+			ancestor = ancestor.parentElement;
+		}
+		return () => {
+			document.documentElement.style.overflow = overflow;
+			for (const { element, inert } of background) element.inert = inert;
+		};
+	});
+	$effect(() => {
+		if (storyMode || linked) untrack(() => {
+			stopCamera(); if (storyMode) closePinned();
+			if (enlarged) void setEnlarged(false);
+		});
+	});
+	onMount(() => {
+		const observer = new IntersectionObserver(([entry]) => {
+			if (!entry.isIntersecting && cameraEnabled) stopCamera('Camera stopped when the map left view. Start it again to continue.');
+		});
+		observer.observe(stage!);
+		const visibility = () => { clearHands(); tracking?.pause(document.hidden); };
+		const resize = () => clearHands();
+		document.addEventListener('visibilitychange', visibility);
+		const sizing = new ResizeObserver(resize); sizing.observe(handCanvas);
+		return () => {
+			stopCamera(); observer.disconnect(); sizing.disconnect();
+			document.removeEventListener('visibilitychange', visibility);
+		};
+	});
 
 	onMount(() => {
 		const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -242,6 +430,7 @@
 	}
 
 	function focusRegion(coordinates: [number, number], scale: number, motion?: CameraMotion) {
+		clearHands();
 		const transform = regionTransform(coordinates, scale);
 		if (transform) transitionTo(transform, motion);
 	}
@@ -251,6 +440,7 @@
 	}
 
 	function adjustZoom(factor: number) {
+		clearHands();
 		const scale = Math.max(1, Math.min(8, zoomTransform.k * factor));
 		const center: [number, number] = [width / 2, mapHeight / 2];
 		const [x, y] = zoomTransform.invert(center);
@@ -262,6 +452,7 @@
 	}
 
 	function resetZoom() {
+		clearHands();
 		transitionTo(d3.zoomIdentity);
 	}
 
@@ -350,7 +541,7 @@
 	);
 
 	function selectionColor(name: string) {
-		return linked?.selectedCountry === name ? HIGHLIGHT_COLORS[0] : null;
+		return (linked ? linked.selectedCountry === name : !storyMode && selectedCountry === name) ? HIGHLIGHT_COLORS[0] : null;
 	}
 	let visibilityPath = $derived.by(() => {
 		const [x, y] = projection.translate();
@@ -361,7 +552,7 @@
 		return d3.geoPath(cameraProjection);
 	});
 	function mapEntityVisible(entity: MapCountry | MapMarker) {
-		if (!linked) return true;
+		if (!linked && storyMode) return true;
 		if ('coordinates' in entity) {
 			const point = projection(entity.coordinates);
 			if (!point) return false;
@@ -593,8 +784,20 @@
 	}
 	function leaveCountry() { hideTip(); onCountryHover?.(null); }
 	function closePinned() { pinnedTip = false; tip = null; onCountryHover?.(null); }
+	function toggleStandalone(entity: Entity, member = false) {
+		if (storyMode || linked) return;
+		closePinned();
+		if (selectedCountry === entity.name) { selectedCountry = null; return; }
+		selectedCountry = entity.name;
+		placeTip(0, 0, entity);
+		if (member) tip = { x: 0, y: 0, flipX: false, flipY: false, details: {
+			name: entity.name, note: 'Part of the Euro area. See the Euro area marker.', label: `${entity.name}. Part of the Euro area.`
+		} };
+		pinnedTip = true;
+	}
 	function clickCountry(event: MouseEvent | KeyboardEvent, entity: Entity) {
-		if (!linked || (event instanceof MouseEvent && event.defaultPrevented)) return;
+		if (event instanceof MouseEvent && event.defaultPrevented) return;
+		if (!linked) { clearHands(); toggleStandalone(entity); return; }
 		// Comparable countries use the shared selection lifecycle. Informational
 		// countries can open details without replacing a valid shared selection.
 		if (!linked.comparableCountries.includes(entity.name)) {
@@ -605,7 +808,13 @@
 		onCountryToggle?.(entity.name);
 	}
 	function clickMember(event: MouseEvent | KeyboardEvent, name: string) {
-		if (!linked || (event instanceof MouseEvent && event.defaultPrevented)) return;
+		if (event instanceof MouseEvent && event.defaultPrevented) return;
+		if (!linked) {
+			clearHands();
+			const member = mapCountries.find((country) => country.name === name);
+			if (member) toggleStandalone(member, true);
+			return;
+		}
 		closePinned();
 		tip = { x: 0, y: 0, flipX: false, flipY: false, details: {
 			name, note: 'Part of the Euro area. The Euro area marker has affordability values; CPI data is unavailable for a shared comparison.', label: `${name}. Part of the Euro area.`
@@ -614,22 +823,36 @@
 	}
 	function countryKey(event: KeyboardEvent, entity: Entity, member = false) {
 		if (event.key === 'Escape') { closePinned(); return; }
-		if (!linked || (event.key !== 'Enter' && event.key !== ' ')) return;
+		if (storyMode || (event.key !== 'Enter' && event.key !== ' ')) return;
 		event.preventDefault();
 		if (member) clickMember(event, entity.name); else clickCountry(event, entity);
 	}
-	function mapKey(event: KeyboardEvent) { if (event.key === 'Escape') closePinned(); }
+	function mapKey(event: KeyboardEvent) {
+		if (event.defaultPrevented) return;
+		if (event.key === 'Escape') {
+			if (enlarged) { event.preventDefault(); void setEnlarged(false); }
+			else { clearHands(); closePinned(); }
+		}
+		if (event.key === 'Tab' && enlarged) {
+			const items = [...figureElement.querySelectorAll<HTMLElement>('button, select, input, summary, a[href], [tabindex="0"]')]
+				.filter((item) => !item.hasAttribute('disabled') && item.getBoundingClientRect().height > 0);
+			const first = items[0], last = items.at(-1);
+			if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+			else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+		}
+	}
 	function interruptCamera(event: MouseEvent | WheelEvent | TouchEvent) {
 		if (storyStep || !svgElement) return;
 		if (event instanceof WheelEvent && !event.ctrlKey && !event.metaKey) return;
 		if ('touches' in event && event.touches.length < 2) return;
 		if (event.type === 'mousedown' && 'button' in event && (event.button || event.ctrlKey || event.metaKey)) return;
+		clearHands();
 		// Interrupt before d3 handles the gesture: an already-active transition means
 		// d3 does not emit another zoom start event for the arriving wheel/drag gesture.
 		d3.select(svgElement).interrupt('map-zoom');
 	}
 	function mapBackgroundClick(event: MouseEvent) {
-		if (!linked || event.defaultPrevented) return;
+		if (storyMode || event.defaultPrevented) return;
 		if (!(event.target as Element).closest('.country-shape.interactive, .map-marker')) closePinned();
 	}
 
@@ -649,9 +872,14 @@
 <svelte:window onkeydown={mapKey} />
 
 <figure
+	bind:this={figureElement}
 	class="affordability-frame"
 	class:story-mode={storyMode}
 	class:linked-mode={!!linked}
+	class:enlarged
+	popover={enlarged ? 'manual' : undefined}
+	role={enlarged ? 'dialog' : undefined}
+	aria-modal={enlarged ? 'true' : undefined}
 	aria-labelledby={headingId}
 	style:--fill-duration="{fillDuration}ms"
 >
@@ -668,7 +896,7 @@
 		>
 			<div class="map-control">
 				<label for="affordability-start">Start year</label>
-				<select id="affordability-start" bind:value={startYear}>
+				<select id="affordability-start" bind:value={startYear} onchange={clearHands} onkeydown={clearHands}>
 					{#each years as year}
 						<option value={year}>{year}</option>
 					{/each}
@@ -676,7 +904,7 @@
 			</div>
 			<div class="map-control">
 				<label for="affordability-end">End year</label>
-				<select id="affordability-end" bind:value={endYear}>
+				<select id="affordability-end" bind:value={endYear} onchange={clearHands} onkeydown={clearHands}>
 					{#each years as year}
 						<option value={year}>{year}</option>
 					{/each}
@@ -685,6 +913,24 @@
 		</div>
 		{/if}
 	</div>
+
+	{#if !storyMode && !linked}
+		<div class="hand-controls" role="group" aria-label="Camera map controls">
+			<button class="camera-toggle" type="button" aria-pressed={cameraEnabled} onclick={() => cameraEnabled ? stopCamera() : startCamera()}>
+				{cameraEnabled ? 'Stop camera' : cameraError ? 'Retry camera' : 'Use hand controls'}
+			</button>
+			<button bind:this={enlargeButton} class="enlarge-map" type="button" aria-expanded={enlarged} onclick={() => setEnlarged(!enlarged)}>
+				{enlarged ? 'Return to inline map' : 'Enlarge map'}
+			</button>
+			{#if cameraEnabled}
+				<label class="skeleton-control"><input type="checkbox" bind:checked={showSkeleton} onchange={clearHands} /> Show hand skeleton</label>
+				<label class="opacity-control">Map opacity <input type="range" min="0.4" max="1" step="0.05" bind:value={mapOpacity} oninput={clearHands} /></label>
+			{/if}
+		</div>
+		{#if cameraError}<p class="camera-message error" role="alert">{cameraError}</p>{:else if cameraStatus}
+			<p class="camera-message" role="status">{cameraStatus}</p>
+		{/if}
+	{/if}
 
 	<div class="map-stage" bind:this={stage}>
 		{#if !storyMode}
@@ -702,7 +948,8 @@
 				<button type="button" onclick={linked ? resetMapView : resetZoom}>{linked ? 'Reset map view' : 'Reset'}</button>
 			</div>
 		{/if}
-		<div class="map-canvas">
+		<div class="map-canvas" class:camera-active={cameraEnabled}>
+			<video bind:this={videoElement} class="camera-video" class:active={cameraEnabled} muted playsinline aria-hidden="true"></video>
 		<!-- Delegate ocean/background dismissal; interactive country descendants own activation. -->
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<svg
@@ -710,6 +957,7 @@
 			viewBox="0 0 {width} {mapHeight}"
 			preserveAspectRatio={linked ? 'xMidYMin meet' : 'xMidYMid meet'}
 			class="world-map"
+			style:opacity={cameraEnabled ? mapOpacity : 1}
 			role="group"
 			aria-labelledby={`${titleId} ${descriptionId}`}
 			onclick={mapBackgroundClick}
@@ -749,14 +997,14 @@
 							data-country={country.name}
 							class:interactive={focusable}
 							class:selected={!!selectionColor(country.name)}
-							class:linked-hover={linked?.hoveredCountry === country.name}
+							class:linked-hover={linked?.hoveredCountry === country.name || handHovered === country.name}
 							d={geoPath(country.feature) ?? ''}
 							style:fill={country.isEuroMember ? `url(#${hatchId})` : fillFor(country)}
 							style:transition-delay="{country.isEuroMember ? 0 : fillDelay(country)}ms"
 							stroke={selectionColor(country.name) ?? (country.hasData || country.isEuroMember ? '#a9a59b' : '#d3d0c8')}
 							stroke-width={selectionColor(country.name) ? 2 : country.hasData || country.isEuroMember ? 0.65 : 0.5}
-							role={focusable ? linked ? 'button' : 'img' : undefined}
-							aria-pressed={linked && focusable ? !!selectionColor(country.name) : undefined}
+							role={focusable ? linked || !storyMode ? 'button' : 'img' : undefined}
+							aria-pressed={(linked || !storyMode) && focusable ? !!selectionColor(country.name) : undefined}
 							tabindex={focusable && mapEntityVisible(country) ? 0 : -1}
 							aria-label={country.isEuroMember ? `${country.name}. Part of the Euro area. See the Euro area marker.` : focusable ? entityLabel(country) : undefined}
 							onpointerenter={focusable ? (event) => (country.isEuroMember ? showMemberTip(event, country.name) : showPointerTip(event, country)) : undefined}
@@ -764,7 +1012,7 @@
 							onpointerleave={focusable ? leaveCountry : undefined}
 							onfocus={focusable ? (event) => (country.isEuroMember ? showMemberTip(event, country.name) : showFocusTip(event, country)) : undefined}
 							onblur={focusable ? leaveCountry : undefined}
-							onclick={linked && focusable ? (event) => country.isEuroMember ? clickMember(event, country.name) : clickCountry(event, country) : undefined}
+							onclick={(linked || !storyMode) && focusable ? (event) => country.isEuroMember ? clickMember(event, country.name) : clickCountry(event, country) : undefined}
 							onkeydown={(event) => countryKey(event, country, country.isEuroMember)}
 						/>
 					{/each}
@@ -780,11 +1028,11 @@
 						<g
 							class="map-marker"
 							data-country={marker.name}
-							class:linked-hover={linked?.hoveredCountry === marker.name}
+							class:linked-hover={linked?.hoveredCountry === marker.name || handHovered === marker.name}
 							class:interactive={true}
 							transform="translate({point?.[0] ?? 0},{point?.[1] ?? 0})"
-							role={linked ? 'button' : 'img'}
-							aria-pressed={linked ? !!selectionColor(marker.name) : undefined}
+							role={linked || !storyMode ? 'button' : 'img'}
+							aria-pressed={linked || !storyMode ? !!selectionColor(marker.name) : undefined}
 							tabindex={mapEntityVisible(marker) ? 0 : -1}
 							aria-label={entityLabel(marker)}
 							onpointerenter={(event) => showPointerTip(event, marker)}
@@ -792,7 +1040,7 @@
 							onpointerleave={leaveCountry}
 							onfocus={(event) => showFocusTip(event, marker)}
 							onblur={leaveCountry}
-							onclick={linked ? (event) => clickCountry(event, marker) : undefined}
+							onclick={linked || !storyMode ? (event) => clickCountry(event, marker) : undefined}
 							onkeydown={(event) => countryKey(event, marker)}
 						>
 							<g class="marker-detail" transform="scale({1 / zoomTransform.k})">
@@ -819,6 +1067,7 @@
 				</g>
 			</g>
 		</svg>
+		<canvas bind:this={handCanvas} class="hand-canvas" data-tracking-frames={trackingFrames} data-gesture={gestureMode} aria-hidden="true"></canvas>
 		<div class="callout-layer" aria-hidden="true">
 			{#each callouts as callout (callout.id)}
 				<div
@@ -857,7 +1106,7 @@
 				aria-label={pinnedTip ? `${tipDetails.name} details` : undefined}
 			>
 				<strong>{tipDetails.name}</strong>
-				{#if pinnedTip}<button type="button" class="close-tooltip" onclick={closePinned} aria-label="Close country details">×</button>{/if}
+				{#if pinnedTip}<button type="button" class="close-tooltip" onpointerdown={clearHands} onkeydown={clearHands} onclick={closePinned} aria-label="Close country details">×</button>{/if}
 				{#if tipDetails.note}
 					<p>{tipDetails.note}</p>
 				{/if}
@@ -872,6 +1121,17 @@
 			</div>
 		{/if}
 	</div>
+
+	{#if !storyMode && !linked}
+		<div class="hand-guide">
+			{#if cameraEnabled}
+				<p class="gesture-status" role="status">{cameraStatus || gestureLabels[gestureMode]}</p>
+				<p><b>Point</b> to preview · <b>Pinch and release</b> to select · <b>Pinch and drag</b> to pan · <b>Pinch with both hands</b> and spread/bring together to zoom.</p>
+			{:else}
+				<p>Try hand controls with your webcam. Camera processing stays on your device; video is never uploaded or recorded.</p>
+			{/if}
+		</div>
+	{/if}
 
 	{#if loading}
 		<p class="map-message" role="status">Loading affordability data…</p>
@@ -897,7 +1157,7 @@
 		{:else if linked}
 			<p>Click or press Enter to select; click again to clear. Drag to pan; pinch or Ctrl/⌘ + scroll to zoom. Grey means no data.</p>
 		{:else}
-			<p>Choose start and end years. Hover or focus a country for details. Use Europe or East Asia to zoom, drag to pan, pinch or hold Ctrl/⌘ while scrolling to zoom, and select Reset to return to the world view. Grey means no data.</p>
+			<p>Choose start and end years. Hover or focus for details; click or press Enter to select, and select again to clear. Use Europe or East Asia to zoom, drag to pan, pinch or hold Ctrl/⌘ while scrolling to zoom, and select Reset to return to the world view. Grey means no data.</p>
 		{/if}
 	</div>
 
@@ -933,6 +1193,35 @@
 </figure>
 
 <style>
+	.affordability-frame.enlarged {
+		position: fixed; inset: 1rem; margin: auto; width: min(1100px, calc(100vw - 2rem));
+		max-height: calc(100dvh - 2rem); box-sizing: border-box; overflow: auto;
+		border: 0; box-shadow: 0 16px 60px rgb(0 0 0 / 30%);
+	}
+	.affordability-frame.enlarged::backdrop { background: rgb(24 28 22 / 72%); }
+	.hand-controls, .camera-message, .hand-guide {
+		background: var(--paper); border-inline: 1px solid var(--rule); padding: 8px 16px;
+	}
+	.hand-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+	.hand-controls button {
+		min-height: 36px; padding: 7px 10px; border: 1px solid var(--control-border);
+		border-radius: 7px; background: var(--paper); color: #392b23; font: inherit; font-size: .75rem; cursor: pointer;
+	}
+	.hand-controls .camera-toggle { background: #12664f; color: white; border-color: #12664f; font-weight: 700; }
+	.hand-controls button:focus-visible, .hand-controls input:focus-visible { outline: 3px solid var(--tomato-contrast); outline-offset: 3px; }
+	.hand-controls label { display: flex; align-items: center; gap: 6px; color: #392b23; font-size: .72rem; }
+	.opacity-control input { width: 85px; accent-color: #12664f; }
+	.skeleton-control input { accent-color: #12664f; }
+	.camera-message { margin: 0; color: #392b23; font-size: .78rem; }
+	.camera-message.error { color: #8c302a; }
+	.hand-guide p { margin: 0; color: #3f4239; font-size: .72rem; line-height: 1.5; }
+	.hand-guide .gesture-status { font-weight: 800; color: #12664f; margin-bottom: 4px; }
+	.map-canvas { position: relative; isolation: isolate; }
+	.map-canvas.camera-active { background: #202c25; }
+	.camera-video { display: none; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; transform: scaleX(-1); pointer-events: none; opacity: .85; z-index: -1; }
+	.camera-video.active { display: block; }
+	.hand-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+	.camera-active .world-map { background: transparent; }
 	.affordability-frame.linked-mode { padding: 6px; border-radius: 12px; box-shadow: none; height: var(--linked-panel-height, 510px); box-sizing: border-box; grid-template-rows: auto minmax(0, 1fr) auto auto; }
 	.linked-mode .map-head { min-height: 0; padding: 9px 10px; align-items: flex-start; }
 	.linked-mode .map-head h3 { font-size: .95rem; }

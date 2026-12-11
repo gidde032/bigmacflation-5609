@@ -4,12 +4,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-export async function launchBrowser(port = 9447) {
+export async function launchBrowser(port = 9447, { args = [] } = {}) {
 	const executable = process.env.BROWSER_EXECUTABLE ?? (process.platform === 'darwin'
 		? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 		: process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : 'google-chrome');
 	const profile = mkdtempSync(join(tmpdir(), 'bigmac-browser-'));
-	const proc = spawn(executable, ['--headless=new', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
+	const proc = spawn(executable, ['--headless=new', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', ...args, 'about:blank'], { stdio: 'ignore' });
 	let launchError;
 	proc.on('error', (error) => { launchError = error; });
 	let socket;

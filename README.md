@@ -52,6 +52,41 @@ Import the shared container from `$lib/components/Scroll.svelte`. It follows the
 
 `AffordabilityStory.svelte` and `PriceStory.svelte` are complete examples.
 
+## Camera controls for the affordability map
+
+In laptop Chrome, use **Skip to explore the map** (or finish the affordability
+story), then choose **Use hand controls** and allow camera access. The live
+mirrored webcam appears behind the map. Point to preview; pinch thumb/index
+and release to select; hold a pinch and move to pan; pinch with both hands and
+spread/bring them together to zoom. Mouse and keyboard selection also highlight
+one country and pin its details without automatic zoom. Select it again to clear.
+
+**Enlarge map** preserves the same map, years, selection, and camera. Escape or
+**Return to inline map** closes enlargement. The skeleton toggle and map-opacity
+slider appear when the camera is on. Years and Reset use normal controls.
+Camera processing stays on the device and video is never uploaded or recorded.
+Stopping camera mode, returning to the guided story, or leaving the map releases
+the webcam; restart explicitly to continue. Tracking pauses in a hidden tab.
+Camera failures leave normal map controls available. The combined Explore map
+does not offer camera mode.
+
+The [ratified contract](docs/camera-map.md) records scope and acceptance criteria.
+The model is checked in; dev/build copies the runtime from the locked MediaPipe
+dependency and verifies the model hash, without downloading assets during build.
+The production GitHub Pages HTTPS site supports camera permission; every model,
+worker, and WASM URL respects `/bigmacflation-5609`.
+
+After `npm test`, start a fresh `npm run preview` server and run:
+
+```sh
+node scripts/check_camera_map.mjs
+```
+
+This optional Chrome check uses a fake camera for actual model execution and
+synthetic landmarks for deterministic gesture/UI checks. It saves two synthetic
+screenshots under `docs/screenshots/`. It does not establish real-webcam gesture
+comfort; use the [manual review checklist](docs/camera-map.md#manual-webcam-review).
+
 ## Combined exploration
 
 The final **Explore** section follows the takeaways and links all three charts.
