@@ -18,7 +18,7 @@ npm test
 npm run preview
 ```
 
-`npm test` builds the static site and runs the dependency-free shell contract tests. The development server prints its local URL. `npm run preview` serves the static production build for local review.
+`npm test` builds the static site and runs the Node contract, gesture, and camera lifecycle tests. The development server prints its local URL. `npm run preview` serves the static production build for local review.
 
 Responsive CSS contract tests cover layout structure but do not replace a visual review. Check the rendered shell at 390 × 844 (portrait) and 844 × 390 (landscape) after layout changes.
 
@@ -60,8 +60,9 @@ mirrored webcam appears behind the map. Point to preview and hold over the same
 country for **1.2 seconds** to select it; the cursor's progress ring fills while
 you hold. Movement within the country is allowed. Move away and return to select
 it again. Pinch thumb/index and move to pan; pinch with both hands and spread/bring
-them together to zoom. Starting a pinch cancels the dwell. Mouse and keyboard selection also highlight
-one country and pin its details without automatic zoom. Select it again to clear.
+them together to zoom. Starting a pinch cancels the dwell. Mouse and keyboard
+selection also highlight one country and pin its details without automatic zoom.
+Select it again to clear.
 
 **Enlarge map** preserves the same map, years, selection, and camera. Escape or
 **Return to inline map** closes enlargement. The skeleton toggle and map-opacity
@@ -85,7 +86,7 @@ node scripts/check_camera_map.mjs
 ```
 
 This optional Chrome check uses a fake camera for actual model execution and
-synthetic landmarks for deterministic gesture/UI checks. It saves two synthetic
+synthetic landmarks for deterministic gesture/UI checks. It saves three synthetic
 screenshots under `docs/screenshots/`. It does not establish real-webcam gesture
 comfort; use the [manual review checklist](docs/camera-map.md#manual-webcam-review).
 
@@ -129,7 +130,7 @@ node scripts/check_combined_revision_review.mjs
 These optional local checks require Chrome/Chromium and save screenshots under
 `docs/screenshots/`. Set `BROWSER_EXECUTABLE` if Chrome is installed elsewhere.
 Restart the preview server after rebuilding, so its asset manifest matches the
-current build. CI runs the dependency-free Node contracts and static build.
+current build. CI runs the application check, Node tests, and static build.
 
 ## GitHub Pages
 

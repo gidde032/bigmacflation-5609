@@ -114,16 +114,16 @@ established by synthetic landmark tests or a fake camera stream.
 ## Validation
 
 Application check: zero errors/warnings. `npm test` builds the static site and
-passes 65 tests, including 24 gesture/geometry/dwell regressions and 8 camera lifecycle
-regressions. Existing combined browser suites passed 114, 12, and 4 checks,
+passes 65 tests, including 24 gesture/geometry/dwell regressions and 8 camera
+lifecycle regressions. Existing combined browser suites passed 114, 12, and 4 checks,
 including desktop/laptop, 390×844, 844×390, keyboard, touch, reset, independent
 stories, and reduced motion.
 
 `node scripts/check_camera_map.mjs` passes 33 checks against the production
 preview at the Pages base path. It runs the actual GPU and CPU models on Chrome's
-fake camera, then uses injected landmarks for repeatable UI gestures. It covers lazy loading,
-selection, point alignment, pan/zoom, enlargement/focus, year changes, tracking
-cleanup, guided-story return, offscreen shutdown, and permission failure. The
+fake camera, then uses injected landmarks for repeatable UI gestures. It covers
+lazy loading, selection, point alignment, pan/zoom, enlargement/focus, year changes,
+tracking cleanup, guided-story return, offscreen shutdown, and permission failure. The
 screenshots below use that fake camera and synthetic skeleton, not a real person:
 
 - [Inline camera map](screenshots/camera-map-inline.png)
@@ -133,10 +133,18 @@ screenshots below use that fake camera and synthetic skeleton, not a real person
 The initial real-webcam review exposed tremor activating pan during attempted
 pinch selection. The ratified dwell revision removes this competition and has
 regressions for movement within a country, interrupted dwell, and repeat firing.
-The revised real-webcam feel remains pending human review. The draft PR does not
-deploy the
-feature to the public site; merging lets the existing main-branch Pages workflow
-publish the verified static artifact.
+
+## Session completion
+
+The user accepted the revised interaction on 2026-12-10 and requested session
+closure. All five ratified steps are complete; [PR #14](https://github.com/gidde032/bigmacflation-5609/pull/14)
+is ready for review. Automated validation above passes, including CI on the
+final implementation. The manual checklist below remains available for future
+webcam regression review; automated checks do not establish real-webcam comfort.
+
+The feature has not been merged or deployed to the public site. Merging lets
+the existing main-branch Pages workflow publish the verified static artifact.
+Camera integration into combined exploration remains a separate future decision.
 
 ## Manual webcam review
 
