@@ -3,7 +3,6 @@ export type Point = { x: number; y: number };
 export type Landmark = Point & { z?: number };
 export type GestureHand = { id: number; point: Point; pinchRatio: number; visible: boolean };
 export type GestureAction =
-	| { kind: 'select'; point: Point }
 	| { kind: 'pan'; from: Point; to: Point }
 	| { kind: 'zoom'; from: [Point, Point]; to: [Point, Point] };
 export type GestureMode = 'idle' | 'pointing' | 'pinching' | 'panning' | 'zooming' | 'release';
@@ -57,13 +56,11 @@ export class HandIdentity {
 	}
 }
 
-// CSS pixel travel prevents jitter from turning a click into a drag. Brief pinches
-// finish within 500 ms; longer holds release without selecting. Hysteresis avoids
-// repeated clicks when the thumb/index distance jitters at the threshold.
+// Preserve the existing pinch-drag onset and smoothing. Selection is a separate
+// country dwell, so finger motion during a pinch never competes with selecting.
 const PINCH_IN = 0.35;
 const PINCH_OUT = 0.55;
 const DRAG_PX = 10;
-const CLICK_MS = 500;
 const REARM_MS = 80;
 const STALE_MS = 250;
 
@@ -73,7 +70,7 @@ export class HandGestures {
 	private armed = false;
 	private openSince: number | null = null;
 	private lastTime: number | null = null;
-	private single: { id: number; origin: Point; last: Point; started: number; dragged: boolean } | null = null;
+	private single: { id: number; origin: Point; last: Point; dragged: boolean } | null = null;
 	private pair: { ids: [number, number]; last: [Point, Point] } | null = null;
 	private primary: number | null = null;
 
@@ -129,11 +126,8 @@ export class HandGestures {
 			const hand = smoothed.find((item) => item.id === this.single!.id);
 			if (!hand) return this.cancel(primary.point);
 			if (!hand.closed) {
-				const click = !this.single.dragged && distance(hand.point, this.single.origin) <= DRAG_PX
-					&& time - this.single.started <= CLICK_MS;
-				const point = this.single.origin;
 				this.cancel(hand.point);
-				return { mode: 'pointing', cursor: hand.point, ...(click ? { action: { kind: 'select' as const, point } } : {}) };
+				return { mode: 'pointing', cursor: hand.point };
 			}
 			this.single.dragged ||= distance(hand.point, this.single.origin) > DRAG_PX;
 			const from = this.single.last;
@@ -144,9 +138,9 @@ export class HandGestures {
 		if (closed.length) {
 			const hand = closed[0];
 			this.primary = hand.id;
-			// Select the pointed-at place before closing the pinch shifts the index tip.
+			// Keep the original pre-pinch anchor for the existing drag threshold.
 			const origin = previousPoints.get(hand.id) ?? hand.point;
-			this.single = { id: hand.id, origin, last: hand.point, started: time, dragged: false };
+			this.single = { id: hand.id, origin, last: hand.point, dragged: false };
 			return { mode: 'pinching', cursor: hand.point };
 		}
 		return { mode: 'pointing', cursor: primary.point };
@@ -155,5 +149,32 @@ export class HandGestures {
 	private cancel(cursor: Point): GestureResult {
 		this.single = null; this.pair = null; this.armed = false; this.openSince = null;
 		return { mode: 'release', cursor };
+	}
+}
+
+export const COUNTRY_DWELL_MS = 1200;
+export type DwellResult = { progress: number; country?: string };
+
+/** Tolerate all movement within one country; select once until the target changes. */
+export class CountryDwell {
+	private pending: { country: string; started: number } | null = null;
+	private lockedCountry: string | null = null;
+	private lastTime: number | null = null;
+
+	/** Navigation/normal controls cancel progress without reselecting a held target. */
+	cancel() { this.pending = null; this.lastTime = null; }
+	reset() { this.cancel(); this.lockedCountry = null; }
+
+	update(country: string | null, time: number): DwellResult {
+		if (!Number.isFinite(time)) { this.cancel(); return { progress: 0 }; }
+		if (this.lastTime !== null && (time <= this.lastTime || time - this.lastTime > STALE_MS)) this.cancel();
+		this.lastTime = time;
+		if (country !== this.lockedCountry) this.lockedCountry = null;
+		if (!country || country === this.lockedCountry) { this.pending = null; return { progress: 0 }; }
+		if (this.pending?.country !== country) this.pending = { country, started: time };
+		const progress = Math.min(1, (time - this.pending.started) / COUNTRY_DWELL_MS);
+		if (progress < 1) return { progress };
+		this.lockedCountry = country; this.pending = null;
+		return { progress: 1, country };
 	}
 }

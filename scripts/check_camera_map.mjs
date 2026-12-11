@@ -42,12 +42,12 @@ async function landmarks(points, closed = []) {
 		});
 	})()`);
 }
-async function interior(country) {
+async function interior(country, margin = 0) {
 	return b.evaluate(`(() => {
 		const shape=document.querySelector('${root} .country-shape[data-country="${country}"]'), rect=shape.getBoundingClientRect();
 		const box=document.querySelector('${root} .hand-canvas').getBoundingClientRect();
 		for(let y=rect.top+2;y<rect.bottom;y+=3)for(let x=rect.left+2;x<rect.right;x+=3){
-			if(document.elementFromPoint(x,y)===shape)return{x:x-box.left,y:y-box.top};
+			if([[0,0],[-${margin},0],[${margin},0],[0,-${margin}],[0,${margin}],[-${margin},-${margin}],[${margin},${margin}]].every(([dx,dy])=>document.elementFromPoint(x+dx,y+dy)===shape))return{x:x-box.left,y:y-box.top};
 		}throw Error('No visible interior of ${country}');
 	})()`);
 }
@@ -122,15 +122,25 @@ try {
 	})()`);
 	await click(`${root} .camera-toggle`);
 	await ready(`!!document.querySelector('${root} video').srcObject && window.__workers.length===1`, 'synthetic tracking start');
-	const point = await interior('China');
+	const point = await interior('China', 18);
 	await landmarks([point]); await b.wait(250);
 	await check('pointing targets the country under the mirrored cursor', `document.querySelector('${root} .country-shape[data-country="China"]').classList.contains('linked-hover')`);
+	await screenshot('camera-map-dwell');
 	const handView = await view();
-	await landmarks([point], [0]); await b.wait(120); await landmarks([point]); await b.wait(120);
-	await check('synthetic pinch selects and pins the pointed country', `document.querySelector('${root} .country-shape[data-country="China"]').getAttribute('aria-pressed')==='true' && document.querySelector('${root} .map-tooltip.pinned strong').textContent==='China'`);
+	await b.wait(550);
+	await check('dwell shows progress without selecting before 1.2 seconds', `Number(document.querySelector('${root} .hand-canvas').dataset.dwellProgress)>0 && Number(document.querySelector('${root} .hand-canvas').dataset.dwellProgress)<1 && document.querySelector('${root} .country-shape[data-country="China"]').getAttribute('aria-pressed')==='false'`);
+	await landmarks([point], [0]); await b.wait(150);
+	await check('pinch immediately cancels pending dwell', `Number(document.querySelector('${root} .hand-canvas').dataset.dwellProgress)===0 && document.querySelector('${root} .country-shape[data-country="China"]').getAttribute('aria-pressed')==='false'`);
+	await landmarks([point]); await b.wait(500);
+	await check('pinch release requires a fresh dwell instead of selecting', `document.querySelector('${root} .country-shape[data-country="China"]').getAttribute('aria-pressed')==='false'`);
+	for (let i=0;i<10;i++) { await landmarks([{x:point.x+(i%2?14:-14),y:point.y+(i%2?8:-8)}]); await b.wait(100); }
+	await check('dwell selects despite tremor within the same country', `document.querySelector('${root} .country-shape[data-country="China"]').getAttribute('aria-pressed')==='true' && document.querySelector('${root} .map-tooltip.pinned strong').textContent==='China'`);
 	assert.equal(await view(), handView);
-	await b.wait(120); await landmarks([point], [0]); await b.wait(120); await landmarks([point]); await b.wait(120);
-	await check('second pinch deselects', `!document.querySelector('${root} .country-shape[aria-pressed="true"]')`);
+	await b.wait(1400);
+	await check('continued pointing does not toggle the selected country repeatedly', `document.querySelector('${root} .country-shape[data-country="China"]').getAttribute('aria-pressed')==='true' && Number(document.querySelector('${root} .hand-canvas').dataset.dwellProgress)===0`);
+	const ocean = { x:3, y:(await b.evaluate(`document.querySelector('${root} .hand-canvas').getBoundingClientRect().height`))*.8 };
+	await landmarks([ocean]); await b.wait(150); await landmarks([point]); await b.wait(1400);
+	await check('leaving the country and dwelling again deselects it', `!document.querySelector('${root} .country-shape[aria-pressed="true"]')`);
 	await screenshot('camera-map-inline');
 
 	await click(`${root} .enlarge-map`);
@@ -140,8 +150,8 @@ try {
 	await check('enlarged keyboard focus wraps through all map controls including the table', `document.activeElement.matches('.map-table summary')`);
 	await b.evaluate(`document.querySelector('${root} .affordability-frame').scrollTo({top:0,behavior:'instant'});document.querySelector('${root} .enlarge-map').focus({preventScroll:true})`);
 	assert.equal(await view(), handView);
-	const enlargedPoint = await interior('China');
-	await landmarks([enlargedPoint]); await b.wait(250); await landmarks([enlargedPoint], [0]); await b.wait(120); await landmarks([enlargedPoint]); await b.wait(120);
+	const enlargedPoint = await interior('China', 18);
+	await landmarks([]); await b.wait(150); await landmarks([enlargedPoint]); await b.wait(1400);
 	await check('targeting remains correct after enlargement', `document.querySelector('${root} .country-shape[data-country="China"]').getAttribute('aria-pressed')==='true'`);
 	await screenshot('camera-map-enlarged');
 	await keyboard('Escape');

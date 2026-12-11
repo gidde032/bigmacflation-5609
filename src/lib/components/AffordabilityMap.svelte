@@ -11,7 +11,7 @@
 	import { validAffordability, type ExplorationRow, type LinkedChartState } from '$lib/exploration';
 	import { HIGHLIGHT_COLORS } from '$lib/priceStory';
 	import { HandTracking, type TrackingFrame } from '$lib/handTracking';
-	import { HandGestures, HandIdentity, HAND_CONNECTIONS, cameraPoint, pinchRatio, distance, midpoint, type Point, type GestureResult } from '$lib/handGestures';
+	import { HandGestures, HandIdentity, CountryDwell, HAND_CONNECTIONS, cameraPoint, pinchRatio, distance, midpoint, type Point, type GestureResult } from '$lib/handGestures';
 	import {
 		CALLOUTS,
 		CALLOUT_IN_MS,
@@ -169,6 +169,7 @@
 	let cameraStatus = $state('');
 	let cameraError = $state('');
 	let gestureMode = $state<GestureResult['mode']>('idle');
+	let dwellProgress = $state(0);
 	let trackingFrames = $state(0);
 	let showSkeleton = $state(true);
 	let mapOpacity = $state(0.8);
@@ -176,8 +177,9 @@
 	let tracking: HandTracking | undefined;
 	let staleHands: ReturnType<typeof setTimeout> | undefined;
 	const gestures = new HandGestures();
+	const dwell = new CountryDwell();
 	const identities = new HandIdentity();
-	const gestureLabels = { idle: 'No hand detected — show an open hand', pointing: 'Pointing', pinching: 'Pinching — release to select', panning: 'Panning', zooming: 'Zooming', release: 'Release your pinch to continue' };
+	const gestureLabels = { idle: 'No hand detected — show an open hand', pointing: 'Pointing — hold over a country for 1.2 seconds to select', pinching: 'Pinching — move to pan', panning: 'Panning', zooming: 'Zooming', release: 'Release your pinch to continue' };
 	let pinnedTip = $state(false);
 	// A place tooltip keeps its entity, so its details follow the story stage while it stays open.
 	let tip = $state<{ x: number; y: number; flipX: boolean; flipY: boolean; entity?: Entity; details: TooltipDetails } | null>(null);
@@ -185,12 +187,13 @@
 
 	function clearHands() {
 		clearTimeout(staleHands);
+		dwell.cancel(); dwellProgress = 0;
 		gestures.reset(); identities.reset(); handHovered = null; gestureMode = 'idle';
 		handCanvas?.getContext('2d')?.clearRect(0, 0, handCanvas.width, handCanvas.height);
 		if (!pinnedTip) hideTip();
 	}
 	function stopCamera(message = '') {
-		tracking?.stop(); clearHands(); cameraEnabled = false; cameraStatus = message;
+		tracking?.stop(); clearHands(); dwell.reset(); cameraEnabled = false; cameraStatus = message;
 	}
 	function startCamera() {
 		if (storyMode || linked) return;
@@ -226,27 +229,30 @@
 	function previewHand(point: Point | null) {
 		const entity = point ? handTarget(point) : null;
 		handHovered = entity?.name ?? null;
-		if (pinnedTip) return;
-		if (!entity || !point || !stage) { hideTip(); return; }
+		if (pinnedTip) return entity;
+		if (!entity || !point || !stage) { hideTip(); return entity; }
 		const box = handCanvas.getBoundingClientRect();
 		const parent = stage.getBoundingClientRect();
 		placeTip(box.left + point.x - parent.left, box.top + point.y - parent.top, entity);
 		if ('isEuroMember' in entity && entity.isEuroMember && tip) tip = { ...tip, entity: undefined, details: {
 			name: entity.name, note: 'Part of the Euro area. See the Euro area marker.', label: `${entity.name}. Part of the Euro area.`
 		} };
+		return entity;
 	}
-	function applyHandGesture(result: GestureResult) {
+	function applyHandGesture(result: GestureResult, time: number) {
 		gestureMode = result.mode;
-		if (result.mode === 'pointing') previewHand(result.cursor);
-		else { handHovered = null; hideTip(); }
+		if (result.mode === 'pointing') {
+			const target = previewHand(result.cursor);
+			const selection = dwell.update(target?.name ?? null, time);
+			dwellProgress = selection.progress;
+			if (target && selection.country === target.name) toggleStandalone(target, 'isEuroMember' in target && target.isEuroMember);
+		} else {
+			dwell.cancel(); dwellProgress = 0;
+			if (result.mode === 'idle') dwell.reset();
+			handHovered = null; hideTip();
+		}
 		const action = result.action;
 		if (!action || !svgElement || !zoomBehavior || storyMode || linked) return;
-		if (action.kind === 'select') {
-			const target = handTarget(action.point);
-			if (target) toggleStandalone(target, 'isEuroMember' in target && target.isEuroMember);
-			else if (target === null) closePinned();
-			return;
-		}
 		d3.select(svgElement).interrupt('map-zoom');
 		let transform = zoomTransform;
 		if (action.kind === 'pan') {
@@ -278,7 +284,7 @@
 			return { id: hand.id, point, pinchRatio: pinchRatio(hand.landmarks, video),
 				visible: point.x >= 0 && point.y >= 0 && point.x <= viewport.x && point.y <= viewport.y };
 		}), frame.time);
-		applyHandGesture(result);
+		applyHandGesture(result, frame.time);
 		trackingFrames++;
 		const ratio = window.devicePixelRatio || 1;
 		handCanvas.width = Math.round(box.width * ratio); handCanvas.height = Math.round(box.height * ratio);
@@ -298,6 +304,12 @@
 				context.shadowBlur = 0; context.lineWidth = 3; context.strokeStyle = '#fffdf8';
 				context.fillStyle = result.mode === 'zooming' ? '#6d4a9b' : result.mode === 'panning' ? '#bc661e' : '#12664f';
 				context.beginPath(); context.arc(result.cursor.x, result.cursor.y, 10, 0, 2 * Math.PI); context.fill(); context.stroke();
+				if (dwellProgress > 0) {
+					context.lineWidth = 4; context.strokeStyle = 'rgba(255,253,248,.65)';
+					context.beginPath(); context.arc(result.cursor.x, result.cursor.y, 17, 0, 2 * Math.PI); context.stroke();
+					context.strokeStyle = '#12664f'; context.lineCap = 'round';
+					context.beginPath(); context.arc(result.cursor.x, result.cursor.y, 17, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * dwellProgress); context.stroke();
+				}
 			}
 		}
 		staleHands = setTimeout(clearHands, 250);
@@ -1067,7 +1079,7 @@
 				</g>
 			</g>
 		</svg>
-		<canvas bind:this={handCanvas} class="hand-canvas" data-tracking-frames={trackingFrames} data-gesture={gestureMode} aria-hidden="true"></canvas>
+		<canvas bind:this={handCanvas} class="hand-canvas" data-tracking-frames={trackingFrames} data-gesture={gestureMode} data-dwell-progress={dwellProgress} aria-hidden="true"></canvas>
 		<div class="callout-layer" aria-hidden="true">
 			{#each callouts as callout (callout.id)}
 				<div
@@ -1126,7 +1138,7 @@
 		<div class="hand-guide">
 			{#if cameraEnabled}
 				<p class="gesture-status" role="status">{cameraStatus || gestureLabels[gestureMode]}</p>
-				<p><b>Point</b> to preview · <b>Pinch and release</b> to select · <b>Pinch and drag</b> to pan · <b>Pinch with both hands</b> and spread/bring together to zoom.</p>
+				<p><b>Point and hold for 1.2 seconds</b> to select · <b>Move away and return</b> to select again · <b>Pinch and drag</b> to pan · <b>Pinch with both hands</b> and spread/bring together to zoom.</p>
 			{:else}
 				<p>Try hand controls with your webcam. Camera processing stays on your device; video is never uploaded or recorded.</p>
 			{/if}

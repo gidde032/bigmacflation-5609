@@ -8,7 +8,7 @@ const source = readFileSync(new URL('../src/lib/handGestures.ts', import.meta.ur
 const { outputText } = ts.transpileModule(source, {
 	compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
 });
-const { HandGestures, HandIdentity, cameraPoint, pinchRatio } = await import('data:text/javascript,' + encodeURIComponent(outputText));
+const { HandGestures, HandIdentity, CountryDwell, COUNTRY_DWELL_MS, cameraPoint, pinchRatio } = await import('data:text/javascript,' + encodeURIComponent(outputText));
 const hand = (id = 1, x = 100, ratio = 1, y = 100) => ({ id, point: { x, y }, pinchRatio: ratio, visible: true });
 function armed(hands = [hand()]) {
 	const gestures = new HandGestures();
@@ -51,20 +51,20 @@ test('hand identity survives model result reordering; far-away reacquisition get
 	assert.notEqual(identities.identify([[{ x: .5, y: 0 }]])[0].id, newHand.id);
 });
 
-test('a quick pinch selects once at the pre-pinch pointing position', () => {
+test('a quick pinch releases back to pointing without selecting', () => {
 	const gestures = armed();
 	assert.equal(gestures.update([hand(1, 104, .2)], 150).mode, 'pinching');
 	const released = gestures.update([hand(1, 104, 1)], 250);
-	assert.deepEqual(released.action, { kind: 'select', point: { x: 100, y: 100 } });
+	assert.equal(released.mode, 'pointing'); assert.equal(released.action, undefined);
 	assert.equal(gestures.update([hand(1, 104, 1)], 300).action, undefined);
 });
 
-test('hysteresis prevents repeated selection around the pinch boundary', () => {
+test('pinch hysteresis preserves navigation until the release threshold', () => {
 	const gestures = armed();
 	gestures.update([hand(1, 100, .3)], 150);
 	assert.equal(gestures.update([hand(1, 100, .4)], 200).mode, 'pinching');
 	assert.equal(gestures.update([hand(1, 100, .5)], 250).action, undefined);
-	assert.equal(gestures.update([hand(1, 100, .6)], 300).action.kind, 'select');
+	assert.equal(gestures.update([hand(1, 100, .6)], 300).mode, 'pointing');
 	assert.equal(gestures.update([hand(1, 100, .4)], 350).action, undefined);
 });
 
@@ -94,7 +94,7 @@ test('initially pinched hands must open before gestures can start', () => {
 	assert.equal(gestures.update([hand(1, 100, 1)], 100).action, undefined);
 	gestures.update([hand(1, 100, 1)], 200);
 	gestures.update([hand(1, 100, .2)], 250);
-	assert.equal(gestures.update([hand(1, 100, 1)], 300).action.kind, 'select');
+	assert.equal(gestures.update([hand(1, 100, 1)], 300).mode, 'pointing');
 });
 
 test('tracking loss and reacquiring a pinched hand cannot select or move', () => {
@@ -111,7 +111,7 @@ test('losing the active hand cancels its pinch when the other hand remains', () 
 	assert.equal(gestures.update([hand(2, 300, 1)], 250).action, undefined);
 });
 
-test('two pinches supersede pending selection, track identities across reordering, and require release', () => {
+test('two pinches take navigation priority, track identities across reordering, and require release', () => {
 	const gestures = armed([hand(), hand(2, 300)]);
 	gestures.update([hand(1, 100, .2), hand(2, 300)], 150);
 	assert.equal(gestures.update([hand(1, 100, .2), hand(2, 300, .2)], 200).mode, 'zooming');
@@ -123,12 +123,85 @@ test('two pinches supersede pending selection, track identities across reorderin
 	assert.equal(gestures.update([hand(1, 60, 1), hand(2, 340, 1)], 350).action, undefined);
 });
 
-test('out-of-frame hands, stale frames, and clock reversal cancel selection', () => {
+test('out-of-frame hands, stale frames, and clock reversal cancel active navigation', () => {
 	for (const interruption of ['invisible', 'stale', 'reverse']) {
 		const gestures = armed(); gestures.update([hand(1, 100, .2)], 150);
-		const result = gestures.update([{ ...hand(1, 100, 1), visible: interruption !== 'invisible' }],
+		assert.equal(gestures.update([hand(1, 140, .2)], 175).mode, 'panning');
+		const result = gestures.update([{ ...hand(1, 140, .2), visible: interruption !== 'invisible' }],
 			interruption === 'stale' ? 500 : interruption === 'reverse' ? 140 : 200);
 		assert.equal(result.action, undefined, interruption);
+	}
+});
+
+function advanceDwell(dwell, country, start, end) {
+	let result;
+	for (let time = start; time <= end; time += 200) result = dwell.update(country, time);
+	return result;
+}
+
+test('country dwell requires the full ratified 1.2 seconds and exposes progress', () => {
+	assert.equal(COUNTRY_DWELL_MS, 1200);
+	const dwell = new CountryDwell();
+	assert.equal(advanceDwell(dwell, 'China', 0, 1000).country, undefined);
+	assert.equal(dwell.update('China', 1199).country, undefined);
+	assert.deepEqual(dwell.update('China', 1200), { progress: 1, country: 'China' });
+});
+
+test('open-hand tremor within the same country completes selection without activating pan', () => {
+	const gestures = armed(), dwell = new CountryDwell(); const selected = [];
+	for (let time = 150; time <= 1500; time += 50) {
+		const result = gestures.update([hand(1, time % 100 === 0 ? 80 : 120)], time);
+		assert.equal(result.mode, 'pointing'); assert.equal(result.action, undefined);
+		const selection = dwell.update('China', time);
+		if (selection.country) selected.push(selection.country);
+	}
+	assert.deepEqual(selected, ['China']);
+});
+
+test('holding over a selected country fires once; leaving and returning allows reselection', () => {
+	const dwell = new CountryDwell();
+	assert.equal(advanceDwell(dwell, 'China', 0, 1200).country, 'China');
+	assert.deepEqual(advanceDwell(dwell, 'China', 1400, 3000), { progress: 0 });
+	dwell.update(null, 3200);
+	assert.equal(advanceDwell(dwell, 'China', 3400, 4400).country, undefined);
+	assert.equal(dwell.update('China', 4600).country, 'China');
+});
+
+test('moving into another country starts a new dwell instead of carrying progress across borders', () => {
+	const dwell = new CountryDwell(); advanceDwell(dwell, 'China', 0, 1000);
+	assert.equal(dwell.update('Japan', 1100).progress, 0);
+	assert.equal(advanceDwell(dwell, 'Japan', 1300, 2100).country, undefined);
+	assert.equal(dwell.update('Japan', 2300).country, 'Japan');
+});
+
+test('pointing at ocean or controls cancels the pending country dwell', () => {
+	const dwell = new CountryDwell(); advanceDwell(dwell, 'China', 0, 800);
+	assert.equal(dwell.update(null, 1000).progress, 0);
+	assert.equal(advanceDwell(dwell, 'China', 1200, 2200).country, undefined);
+	assert.equal(dwell.update('China', 2400).country, 'China');
+});
+
+test('pinch/pan interruption cancels progress and requires a fresh full dwell after release', () => {
+	const dwell = new CountryDwell(); advanceDwell(dwell, 'China', 0, 1000); dwell.cancel();
+	assert.equal(advanceDwell(dwell, 'China', 1200, 2200).country, undefined);
+	assert.equal(dwell.update('China', 2400).country, 'China');
+});
+
+test('navigation or normal controls do not unlock an already selected country under the cursor', () => {
+	const dwell = new CountryDwell(); advanceDwell(dwell, 'China', 0, 1200); dwell.cancel();
+	assert.deepEqual(advanceDwell(dwell, 'China', 1400, 2800), { progress: 0 });
+});
+
+test('tracking reset discards dwell progress and starts a fresh selection interval', () => {
+	const dwell = new CountryDwell(); advanceDwell(dwell, 'China', 0, 1000); dwell.reset();
+	assert.equal(advanceDwell(dwell, 'China', 1200, 2200).country, undefined);
+	assert.equal(dwell.update('China', 2400).country, 'China');
+});
+
+test('stale, reversed, or invalid timestamps cannot complete a pending dwell', () => {
+	for (const interruptedTime of [1500, 900, NaN]) {
+		const dwell = new CountryDwell(); advanceDwell(dwell, 'China', 0, 1000);
+		assert.equal(dwell.update('China', interruptedTime).progress, 0);
 	}
 });
 

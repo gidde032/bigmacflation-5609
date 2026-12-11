@@ -56,9 +56,11 @@ Import the shared container from `$lib/components/Scroll.svelte`. It follows the
 
 In laptop Chrome, use **Skip to explore the map** (or finish the affordability
 story), then choose **Use hand controls** and allow camera access. The live
-mirrored webcam appears behind the map. Point to preview; pinch thumb/index
-and release to select; hold a pinch and move to pan; pinch with both hands and
-spread/bring them together to zoom. Mouse and keyboard selection also highlight
+mirrored webcam appears behind the map. Point to preview and hold over the same
+country for **1.2 seconds** to select it; the cursor's progress ring fills while
+you hold. Movement within the country is allowed. Move away and return to select
+it again. Pinch thumb/index and move to pan; pinch with both hands and spread/bring
+them together to zoom. Starting a pinch cancels the dwell. Mouse and keyboard selection also highlight
 one country and pin its details without automatic zoom. Select it again to clear.
 
 **Enlarge map** preserves the same map, years, selection, and camera. Escape or

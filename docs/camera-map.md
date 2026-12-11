@@ -3,6 +3,9 @@
 Ratified 2026-12-10. This feature targets a laptop webcam in Chrome and must
 work on the public GitHub Pages site without a backend or API key.
 
+Selection revised after real-webcam feedback: the user ratified a 1.2-second
+country dwell to replace pinch-release selection, preserving pan/zoom behavior.
+
 ## Experience contract
 
 - Offer camera mode only after the affordability story unlocks exploration.
@@ -10,10 +13,13 @@ work on the public GitHub Pages site without a backend or API key.
   Provide adjustable map opacity and an optional enlarged view of the same map.
 - Show hand skeletons, a fingertip cursor, country emphasis, and a compact
   gesture/status guide. Skeletons can be hidden.
-- Point to preview a country. Briefly pinch thumb/index and release to select.
+- Point to preview a country; hold over the same country for 1.2 seconds to
+  select it. Show a progress ring and tolerate movement within that country.
+  Fire once, requiring the pointer to leave the country and return before
+  selecting it again. Pinching cancels dwell progress immediately.
   Hold a pinch and move to pan. Pinch with both hands and change their distance
   to zoom around their midpoint. Two-hand navigation takes priority.
-- Distinguish dragging from clicking. Cancel pending selection on tracking
+- Pinches navigate without selecting. Cancel pending selection on tracking
   loss, two-hand navigation, or interruption by normal controls.
 - Highlight one selected country and pin its details without automatic zoom.
   Selecting it again clears selection. Hands, mouse, and keyboard share this
@@ -80,8 +86,12 @@ established by synthetic landmark tests or a fake camera stream.
 ## Implementation notes
 
 - `handGestures.ts` interprets palm-normalized pinch distances with hysteresis,
-  an 80 ms open-hand rearm, a 10 CSS-pixel drag threshold, and a 500 ms brief
-  pinch window. Tracking gaps over 250 ms cancel gestures. Identity follows
+  an 80 ms open-hand rearm and the original 10 CSS-pixel drag threshold.
+  `CountryDwell` selects after 1200 ms over the same country, independently of
+  fingertip displacement; switching targets or interruption cancels progress.
+  A completed target stays latched until the pointer leaves, so navigation,
+  year controls, or enlargement do not repeatedly toggle selection.
+  Tracking gaps over 250 ms cancel gestures. Identity follows
   nearest wrists rather than unstable model result ordering.
 - `handTracking.ts` owns the stream/worker, handles late permission replies and
   frame conversions across stop/restart, and schedules at most 20 frames/second
@@ -104,22 +114,27 @@ established by synthetic landmark tests or a fake camera stream.
 ## Validation
 
 Application check: zero errors/warnings. `npm test` builds the static site and
-passes 56 tests, including 15 gesture/geometry regressions and 8 camera lifecycle
+passes 65 tests, including 24 gesture/geometry/dwell regressions and 8 camera lifecycle
 regressions. Existing combined browser suites passed 114, 12, and 4 checks,
 including desktop/laptop, 390×844, 844×390, keyboard, touch, reset, independent
 stories, and reduced motion.
 
-`node scripts/check_camera_map.mjs` passes 29 checks against the production
-preview at the Pages base path. It runs the actual GPU and CPU models on Chrome's fake camera, then
-uses injected landmarks for repeatable UI gestures. It covers lazy loading,
+`node scripts/check_camera_map.mjs` passes 33 checks against the production
+preview at the Pages base path. It runs the actual GPU and CPU models on Chrome's
+fake camera, then uses injected landmarks for repeatable UI gestures. It covers lazy loading,
 selection, point alignment, pan/zoom, enlargement/focus, year changes, tracking
 cleanup, guided-story return, offscreen shutdown, and permission failure. The
 screenshots below use that fake camera and synthetic skeleton, not a real person:
 
 - [Inline camera map](screenshots/camera-map-inline.png)
+- [Dwell progress ring](screenshots/camera-map-dwell.png)
 - [Enlarged camera map](screenshots/camera-map-enlarged.png)
 
-Real-webcam feel remains pending human review. The draft PR does not deploy the
+The initial real-webcam review exposed tremor activating pan during attempted
+pinch selection. The ratified dwell revision removes this competition and has
+regressions for movement within a country, interrupted dwell, and repeat firing.
+The revised real-webcam feel remains pending human review. The draft PR does not
+deploy the
 feature to the public site; merging lets the existing main-branch Pages workflow
 publish the verified static artifact.
 
@@ -131,8 +146,10 @@ explore the map**. If port 4173 is busy, use the URL printed by Vite.
 
 1. Choose **Use hand controls** and grant camera access. Confirm video is
    mirrored, countries remain geographically correct, and your hand/cursor align.
-2. Point at a large country, briefly pinch and release, and confirm its outline
-   and pinned details without zoom. Repeat to clear; select a different country.
+2. Point at a large country for 1.2 seconds. Confirm the progress ring, outline,
+   and pinned details without zoom, allowing natural hand tremor within the
+   country. Keep pointing and verify selection does not repeat. Move away and
+   return for another full dwell to clear; dwell on a different country to select it.
 3. Hold a pinch and move to pan. Release without selecting. With both hands
    pinching, spread and bring them together to zoom. Release both before pointing.
 4. Remove/reintroduce a hand during a gesture. Confirm no jump or accidental
