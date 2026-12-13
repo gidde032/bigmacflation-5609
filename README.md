@@ -113,6 +113,7 @@ After `npm test`, start a fresh `npm run preview` server and run:
 
 ```sh
 node scripts/check_bump_camera.mjs
+node scripts/check_bump_camera_review.mjs
 ```
 
 This optional Chrome check uses a fake camera and synthetic hand landmarks. It

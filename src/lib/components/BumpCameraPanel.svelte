@@ -57,6 +57,11 @@
 		clearHands();
 	}
 
+	/** Normal controls cancel the current gesture; a held pinch must open before rearming. */
+	export function cancelGesture() {
+		clearHands();
+	}
+
 	function startCamera() {
 		error = '';
 		cameraOn = true;
@@ -108,6 +113,7 @@
 		onGesture({
 			mode: result.mode,
 			fraction: result.cursor ? result.cursor.x / viewport.x : null,
+			handId: result.handId ?? null,
 			time: frame.time
 		});
 		draw(mapped, result.cursor, viewport);

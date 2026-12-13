@@ -29,6 +29,7 @@
 	// Camera view: this same chart enlarged to fit the screen, with the year scrubber.
 	let cameraView = $state(false);
 	let scrubState = $state(initialScrub());
+	let cameraPanel = $state<{ cancelGesture: () => void }>();
 	let fit = $derived(!!linked || cameraView);
 
 	let stageWidth = $state(360);
@@ -139,6 +140,7 @@
 	const yearOptions = $derived(d3.range(chartStartYear, chartLastYear + 1));
 
 	function setWindow(from: number, to: number) {
+		cameraPanel?.cancelGesture();
 		scrubState = { ...scrubState, dragStart: null, window: yearWindow(from, to) };
 	}
 
@@ -147,6 +149,7 @@
 	}
 
 	function clearWindow() {
+		cameraPanel?.cancelGesture();
 		scrubState = { ...scrubState, dragStart: null, window: null };
 	}
 
@@ -236,7 +239,7 @@
 
 	async function toggleByKey(e: KeyboardEvent, name: string) {
 		if (e.key === 'Escape') {
-			if (tip) e.preventDefault();
+			if (tip && !cameraView) e.preventDefault();
 			tip = null;
 			onCountryHover?.(null);
 			return;
@@ -371,13 +374,15 @@
 		return `${change > 0 ? 'Up' : 'Down'} ${n} ${n === 1 ? 'place' : 'places'} since ${since}`;
 	}
 
-	function describe(s: Series, targetYear?: number) {
+	function describe(s: Series, targetYear?: number, exactYear = false) {
 		const first = s.points[0];
 		const last = s.points[s.points.length - 1];
 		const point =
 			targetYear === undefined
 				? last
-				: d3.least(s.points, (p) => Math.abs(p.year - targetYear));
+				: exactYear
+					? s.points.find((p) => p.year === targetYear)
+					: d3.least(s.points, (p) => Math.abs(p.year - targetYear));
 		const baseline = s.points.find((p) => p.year === chartStartYear) ?? first;
 		const row = point ? rowIndex.get(s.name)?.get(point.year) : undefined;
 		if (!point || !baseline || !last || !row) return null;
@@ -398,7 +403,7 @@
 
 	let tipInfo = $derived.by(() => {
 		const s = series.find((d) => d.name === tip?.name);
-		return s ? describe(s, tip?.year ?? undefined) : null;
+		return s ? describe(s, tip?.year ?? (cameraView ? labelYear : undefined), cameraView) : null;
 	});
 
 	let tableRows = $derived(
@@ -516,7 +521,7 @@
 							{@const first = s.points[0]}
 							{@const last = s.points[s.points.length - 1]}
 							{@const on = shown.has(s.name)}
-							{@const info = describe(s)}
+							{@const info = describe(s, cameraView ? labelYear : undefined, cameraView)}
 							<g
 								class="country"
 								class:on
@@ -527,7 +532,7 @@
 								aria-pressed={highlighted.has(s.name)}
 								aria-label={info
 									? `${s.name}, rank ${info.rank} of ${info.total} in ${info.year}`
-									: s.name}
+									: cameraView ? `${s.name}, no data in ${labelYear}` : s.name}
 								aria-describedby={tip?.name === s.name ? tooltipId : undefined}
 								{...handlersFor(s.name)}
 								onkeydown={(e) => toggleByKey(e, s.name)}
@@ -655,7 +660,7 @@
 			</div>
 		</div>
 
-		{#if tip && tipInfo}
+		{#if tip && (tipInfo || cameraView)}
 			<div
 				class="tooltip"
 				id={tooltipId}
@@ -666,9 +671,10 @@
 				style:top="{tip.y}px"
 			>
 				<p class="tip-name">
-					<span class="tip-key" style:background={colorOf(tipInfo.name)}></span>
-					{tipInfo.name}
+					<span class="tip-key" style:background={colorOf(tip.name)}></span>
+					{tip.name}
 				</p>
+				{#if tipInfo}
 				<p class="tip-rank">
 					<strong>Rank {tipInfo.rank} of {tipInfo.total} in {tipInfo.year}</strong>
 				</p>
@@ -679,13 +685,16 @@
 					<p>{tipInfo.noDataAfter}</p>
 				{/if}
 				<p class="tip-region">{tipInfo.region}</p>
+				{:else}
+					<p>No data in {tip.year ?? labelYear}.</p>
+				{/if}
 			</div>
 		{/if}
 	</div>
 
 	{#if cameraView}
 		<aside class="camera-side" aria-label="Camera and year window">
-			<BumpCameraPanel startYear={chartStartYear} endYear={chartLastYear} onGesture={handGesture} />
+			<BumpCameraPanel bind:this={cameraPanel} startYear={chartStartYear} endYear={chartLastYear} onGesture={handGesture} />
 			<div class="mover-panel" role="status" aria-live="polite">
 				{#if pinnedWindow}
 					<p class="mover-title">{pinnedWindow[0]} → {pinnedWindow[1]}</p>

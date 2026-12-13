@@ -14,6 +14,8 @@ export type YearWindow = [number, number];
 export type ScrubState = {
 	/** Year under the hand; null when no hand is tracked. */
 	cursor: number | null;
+	/** Hand that owns the cursor, so another hand cannot borrow its drag anchor. */
+	handId: number | null;
 	/** Start year of a drag in progress. */
 	dragStart: number | null;
 	/** Pinned year window, earlier year first. */
@@ -25,11 +27,12 @@ export type ScrubInput = {
 	mode: GestureMode;
 	/** Mirrored horizontal hand position as a share of the camera preview (0 is left). */
 	fraction: number | null;
+	handId?: number | null;
 	time: number;
 };
 
 export function initialScrub(): ScrubState {
-	return { cursor: null, dragStart: null, window: null, time: null };
+	return { cursor: null, handId: null, dragStart: null, window: null, time: null };
 }
 
 export function yearAtPosition(
@@ -51,17 +54,20 @@ export function yearWindow(a: number, b: number): YearWindow | null {
 
 export function scrub(state: ScrubState, input: ScrubInput, start: number, end: number): ScrubState {
 	const stale = state.time !== null && input.time - state.time > STALE_MS;
-	const dragStart = stale ? null : state.dragStart;
-	const next = { ...state, dragStart, time: input.time };
-	const year = input.fraction === null ? null : yearAtPosition(input.fraction, start, end, state.cursor);
+	const handId = input.handId ?? null;
+	const sameHand = handId === state.handId;
+	const previousCursor = sameHand && !stale ? state.cursor : null;
+	const dragStart = stale || !sameHand ? null : state.dragStart;
+	const next = { ...state, handId, dragStart, time: input.time };
+	const year = input.fraction === null ? null : yearAtPosition(input.fraction, start, end, previousCursor);
 
-	if (input.mode === 'idle' || year === null) return { ...next, cursor: null, dragStart: null };
+	if (input.mode === 'idle' || year === null) return { ...next, cursor: null, handId: null, dragStart: null };
 	// Two hands do not move the cursor; they only drop an unfinished drag.
 	if (input.mode === 'zooming') return { ...next, dragStart: null };
 	if (input.mode === 'release') return { ...next, cursor: year, dragStart: null };
 	if (input.mode === 'pinching' || input.mode === 'panning') {
 		// The drag starts at the year the reader saw before pinching.
-		return { ...next, cursor: year, dragStart: dragStart ?? state.cursor ?? year };
+		return { ...next, cursor: year, dragStart: dragStart ?? previousCursor ?? year };
 	}
 	// Pointing. After a drag, the end is the last year seen while pinched, not the release frame.
 	if (dragStart !== null && state.cursor !== null) {
