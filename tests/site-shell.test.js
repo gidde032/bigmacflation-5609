@@ -532,14 +532,14 @@ test('rounded shell and chart frames stay within the approved radius ranges', ()
 	assertRadiusNear(compactChartCss, '.chart-frame', [15], 2, 'compact chart frame');
 });
 
-test('README documents the dependency-free build-and-test command', () => {
+test('README documents the build-and-test command and current test suites', () => {
 	assert.equal(packageJson.scripts.test, 'npm run build && node --test');
 	const normalizedReadme = readme
 		.replaceAll(String.fromCharCode(96), '')
 		.replace(/\s+/g, ' ');
 	assert.ok(
 		normalizedReadme.includes(
-			'npm test builds the static site and runs the dependency-free shell contract tests.'
+			'npm test builds the static site and runs the Node contract, gesture, and camera lifecycle tests.'
 		)
 	);
 });

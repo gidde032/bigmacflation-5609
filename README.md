@@ -18,7 +18,7 @@ npm test
 npm run preview
 ```
 
-`npm test` builds the static site and runs the dependency-free shell contract tests. The development server prints its local URL. `npm run preview` serves the static production build for local review.
+`npm test` builds the static site and runs the Node contract, gesture, and camera lifecycle tests. The development server prints its local URL. `npm run preview` serves the static production build for local review.
 
 Responsive CSS contract tests cover layout structure but do not replace a visual review. Check the rendered shell at 390 × 844 (portrait) and 844 × 390 (landscape) after layout changes.
 
@@ -51,6 +51,44 @@ Import the shared container from `$lib/components/Scroll.svelte`. It follows the
 - Call `scrollToProgress(value)` on the component instance (`bind:this`) to jump to a point in the story.
 
 `AffordabilityStory.svelte` and `PriceStory.svelte` are complete examples.
+
+## Camera controls for the affordability map
+
+In laptop Chrome, use **Skip to explore the map** (or finish the affordability
+story), then choose **Use hand controls** and allow camera access. The live
+mirrored webcam appears behind the map. Point to preview and hold over the same
+country for **1.2 seconds** to select it; the cursor's progress ring fills while
+you hold. Movement within the country is allowed. Move away and return to select
+it again. Pinch thumb/index and move to pan; pinch with both hands and spread/bring
+them together to zoom. Starting a pinch cancels the dwell. Mouse and keyboard
+selection also highlight one country and pin its details without automatic zoom.
+Select it again to clear.
+
+**Enlarge map** preserves the same map, years, selection, and camera. Escape or
+**Return to inline map** closes enlargement. The skeleton toggle and map-opacity
+slider appear when the camera is on. Years and Reset use normal controls.
+Camera processing stays on the device and video is never uploaded or recorded.
+Stopping camera mode, returning to the guided story, or leaving the map releases
+the webcam; restart explicitly to continue. Tracking pauses in a hidden tab.
+Camera failures leave normal map controls available. The combined Explore map
+does not offer camera mode.
+
+The [ratified contract](docs/camera-map.md) records scope and acceptance criteria.
+The model is checked in; dev/build copies the runtime from the locked MediaPipe
+dependency and verifies the model hash, without downloading assets during build.
+The production GitHub Pages HTTPS site supports camera permission; every model,
+worker, and WASM URL respects `/bigmacflation-5609`.
+
+After `npm test`, start a fresh `npm run preview` server and run:
+
+```sh
+node scripts/check_camera_map.mjs
+```
+
+This optional Chrome check uses a fake camera for actual model execution and
+synthetic landmarks for deterministic gesture/UI checks. It saves three synthetic
+screenshots under `docs/screenshots/`. It does not establish real-webcam gesture
+comfort; use the [manual review checklist](docs/camera-map.md#manual-webcam-review).
 
 ## Combined exploration
 
@@ -92,7 +130,7 @@ node scripts/check_combined_revision_review.mjs
 These optional local checks require Chrome/Chromium and save screenshots under
 `docs/screenshots/`. Set `BROWSER_EXECUTABLE` if Chrome is installed elsewhere.
 Restart the preview server after rebuilding, so its asset manifest matches the
-current build. CI runs the dependency-free Node contracts and static build.
+current build. CI runs the application check, Node tests, and static build.
 
 ## GitHub Pages
 
