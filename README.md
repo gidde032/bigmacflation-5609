@@ -90,6 +90,34 @@ synthetic landmarks for deterministic gesture/UI checks. It saves three syntheti
 screenshots under `docs/screenshots/`. It does not establish real-webcam gesture
 comfort; use the [manual review checklist](docs/camera-map.md#manual-webcam-review).
 
+## Camera year scrubber for the price chart
+
+In laptop Chrome, scroll to the full price chart (or use **Skip to explore the
+chart**), then choose **Use hand controls** and allow camera access. The chart
+enlarges to fit the screen, with a mirrored webcam preview beside it. Move your
+hand left or right to sweep the years; the right-hand labels reorder to show each
+place's rank in that year. The middle 70% of the camera frame covers 2004–2024.
+
+Pinch thumb and index at one year, move to another, and release to pin that
+window. The two biggest rank climbers and two biggest fallers between its end
+years are coloured and listed. Release on the same year to clear it. Losing the
+hand or pinching with both hands drops an unfinished drag and keeps the pinned
+window. **From**, **To**, and **Clear** do the same without a camera. **Close** or
+Escape returns to the page and releases the webcam. Video stays on the device.
+
+The button is not shown on phone-sized screens, and the combined Explore chart
+does not offer camera mode. The logic is in `src/lib/yearScrub.ts`; the hand
+tracking is shared with the affordability map.
+
+After `npm test`, start a fresh `npm run preview` server and run:
+
+```sh
+node scripts/check_bump_camera.mjs
+```
+
+This optional Chrome check uses a fake camera and synthetic hand landmarks. It
+does not establish real-webcam comfort, so also try it with your own camera.
+
 ## Combined exploration
 
 The final **Explore** section follows the takeaways and links all three charts.

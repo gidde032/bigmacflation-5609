@@ -4,8 +4,10 @@
 	import * as d3 from 'd3';
 	import type { Row, Point, Series } from '$lib/bumpData';
 	import { addDollarPrice, filterByRegion, inWindow, loadRows, rankByYear, toSeries } from '$lib/bumpData';
-	import { HIGHLIGHT_COLORS, PRICE_END, PRICE_START, type FeaturedCountry } from '$lib/priceStory';
+	import { HIGHLIGHT_COLORS, PRICE_END, PRICE_START, ordinal, type FeaturedCountry } from '$lib/priceStory';
 	import { validPrice, type ExplorationRow, type LinkedChartState } from '$lib/exploration';
+	import { initialScrub, movers, scrub, yearWindow, type Mover, type ScrubInput } from '$lib/yearScrub';
+	import BumpCameraPanel from './BumpCameraPanel.svelte';
 
 	type Props = {
 		/** Countries selected on load, each with a fixed highlight colour slot. */
@@ -24,12 +26,19 @@
 	// The preselection applies once, at load; the reader's picks take over after that.
 	const initialFeatured = untrack(() => featured);
 
+	// Camera view: this same chart enlarged to fit the screen, with the year scrubber.
+	let cameraView = $state(false);
+	let scrubState = $state(initialScrub());
+	let fit = $derived(!!linked || cameraView);
+
 	let stageWidth = $state(360);
 	let stageHeight = $state(400);
-	let width = $derived(linked ? stageWidth : 720);
+	let width = $derived(fit ? stageWidth : 720);
 	let margin = $derived(linked
 		? { top: 30, right: 110, bottom: 12, left: 28 }
-		: { top: 34, right: 104, bottom: 14, left: 104 });
+		: cameraView
+			? { top: 34, right: 156, bottom: 14, left: 34 }
+			: { top: 34, right: 104, bottom: 14, left: 104 });
 	let innerWidth = $derived(Math.max(1, width - margin.left - margin.right));
 	const rowHeight = 19;
 	const minRows = 8;
@@ -78,7 +87,7 @@
 
 	let maxRank = $derived(d3.max(fullRanked, (p) => p.rank) ?? fullRanks);
 
-	let innerHeight = $derived(linked
+	let innerHeight = $derived(fit
 		? Math.max(1, stageHeight - margin.top - margin.bottom)
 		: (Math.max(maxRank, minRows) - 1) * rowHeight);
 
@@ -101,13 +110,114 @@
 
 	const colorSlot = new Map<string, number>(initialFeatured.map((f) => [f.name, f.slot]));
 
-	let colorFull = $derived(highlighted.size >= highlightColors.length);
+	// A pinned year window replaces the highlights with its movers until it is cleared.
+	let pinnedWindow = $derived(cameraView && scrubState.dragStart === null ? scrubState.window : null);
+	let moverResult = $derived(pinnedWindow ? movers(series, pinnedWindow[0], pinnedWindow[1]) : null);
+	// Four distinct palette slots, so no two movers share a colour.
+	const climberSlots = [0, 2];
+	const fallerSlots = [1, 6];
+	let moverList = $derived<(Mover & { color: string })[]>(moverResult
+		? [
+			...moverResult.climbers.map((m, i) => ({ ...m, color: highlightColors[climberSlots[i]] })),
+			...moverResult.fallers.map((m, i) => ({ ...m, color: highlightColors[fallerSlots[i]] }))
+		]
+		: []);
+	let moverColors = $derived(new Map(moverList.map((m) => [m.name, m.color])));
+	let shown = $derived(pinnedWindow ? new Set(moverColors.keys()) : highlighted);
+
+	// The shaded band: the drag in progress, or else the pinned window.
+	let band = $derived(!cameraView
+		? null
+		: scrubState.dragStart !== null
+			? yearWindow(scrubState.dragStart, scrubState.cursor ?? scrubState.dragStart)
+			: scrubState.window);
+	let cursorYear = $derived(cameraView ? scrubState.cursor : null);
+	// Camera-view labels show each place's rank in the year under the hand.
+	let labelYear = $derived(cursorYear ?? pinnedWindow?.[1] ?? chartLastYear);
+	const rankIn = (s: Series, year: number) => s.points.find((p) => p.year === year)?.rank;
+
+	const yearOptions = $derived(d3.range(chartStartYear, chartLastYear + 1));
+
+	function setWindow(from: number, to: number) {
+		scrubState = { ...scrubState, dragStart: null, window: yearWindow(from, to) };
+	}
+
+	function handGesture(input: ScrubInput) {
+		scrubState = scrub(scrubState, input, chartStartYear, chartLastYear);
+	}
+
+	function clearWindow() {
+		scrubState = { ...scrubState, dragStart: null, window: null };
+	}
+
+	let figure = $state<HTMLElement>();
+	let openButton = $state<HTMLButtonElement>();
+	let closeButton = $state<HTMLButtonElement>();
+	let scrollBeforeCamera = 0;
+
+	async function openCameraView() {
+		scrollBeforeCamera = window.scrollY;
+		tip = null;
+		cameraView = true;
+		await tick();
+		figure?.showPopover();
+		closeButton?.focus({ preventScroll: true });
+	}
+
+	async function closeCameraView() {
+		figure?.hidePopover();
+		cameraView = false;
+		scrubState = initialScrub();
+		tip = null;
+		await tick();
+		window.scrollTo({ top: scrollBeforeCamera, behavior: 'instant' });
+		openButton?.focus({ preventScroll: true });
+	}
+
+	// The camera view is modal: lock page scrolling and make everything behind it inert.
+	$effect(() => {
+		if (!cameraView || !figure) return;
+		const overflow = document.documentElement.style.overflow;
+		document.documentElement.style.overflow = 'hidden';
+		const background: { element: HTMLElement; inert: boolean }[] = [];
+		let ancestor: HTMLElement = figure;
+		while (ancestor.parentElement && ancestor !== document.body) {
+			for (const sibling of ancestor.parentElement.children) {
+				if (sibling === ancestor || !(sibling instanceof HTMLElement)) continue;
+				background.push({ element: sibling, inert: sibling.inert });
+				sibling.inert = true;
+			}
+			ancestor = ancestor.parentElement;
+		}
+		return () => {
+			document.documentElement.style.overflow = overflow;
+			for (const { element, inert } of background) element.inert = inert;
+		};
+	});
+
+	function cameraViewKey(event: KeyboardEvent) {
+		if (!cameraView || event.defaultPrevented) return;
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			void closeCameraView();
+		}
+		if (event.key !== 'Tab' || !figure) return;
+		const items = [...figure.querySelectorAll<HTMLElement>('button, select, input, [tabindex="0"]')]
+			.filter((item) => !item.hasAttribute('disabled') && item.getBoundingClientRect().height > 0);
+		const first = items[0], last = items.at(-1);
+		if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+		else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+	}
+
+	let colorFull = $derived(!pinnedWindow && highlighted.size >= highlightColors.length);
 
 	function toggle(name: string) {
 		if (linked) {
 			onCountryToggle?.(name);
 			return;
 		}
+		// Highlights are hidden while a window is pinned, so they cannot change then.
+		if (pinnedWindow) return;
 		const next = new Set(highlighted);
 		if (next.has(name)) {
 			next.delete(name);
@@ -126,6 +236,7 @@
 
 	async function toggleByKey(e: KeyboardEvent, name: string) {
 		if (e.key === 'Escape') {
+			if (tip) e.preventDefault();
 			tip = null;
 			onCountryHover?.(null);
 			return;
@@ -139,21 +250,22 @@
 	}
 
 	function colorOf(name: string) {
+		if (pinnedWindow) return moverColors.get(name) ?? greyLine;
 		const slot = linked ? 0 : colorSlot.get(name);
 		return highlighted.has(name) ? highlightColors[slot ?? 0] : greyLine;
 	}
 
 	let ordered = $derived(
-		[...series].sort((a, b) => Number(highlighted.has(a.name)) - Number(highlighted.has(b.name)))
+		[...series].sort((a, b) => Number(shown.has(a.name)) - Number(shown.has(b.name)))
 	);
 
 	let stage = $state<HTMLDivElement>();
 	let chartSvg = $state<SVGSVGElement>();
 
-	// Linked charts fit their entire rank range inside the measured panel. Measuring
-	// the SVG after layout keeps its units in CSS pixels, including label sizes.
+	// Linked charts and the camera view fit the entire rank range inside the measured
+	// panel. Measuring the SVG after layout keeps its units in CSS pixels, labels included.
 	$effect(() => {
-		if (!linked || !chartSvg) return;
+		if (!fit || !chartSvg) return;
 		const element = chartSvg;
 		const measure = () => {
 			const box = element.getBoundingClientRect();
@@ -229,7 +341,7 @@
 	let hoveredName = $derived(linked?.hoveredCountry ?? tip?.name ?? null);
 
 	let hoverSeries = $derived(
-		hoveredName && !highlighted.has(hoveredName)
+		hoveredName && !shown.has(hoveredName)
 			? series.find((s) => s.name === hoveredName)
 			: undefined
 	);
@@ -294,7 +406,20 @@
 	);
 </script>
 
-<figure class="bump-frame" class:linked={!!linked} aria-labelledby={titleId} style:--linked-label-size="{linkedLabelSize}px">
+<svelte:window onkeydown={cameraViewKey} />
+
+<figure
+	bind:this={figure}
+	class="bump-frame"
+	class:linked={!!linked}
+	class:camera={cameraView}
+	class:pinned={!!pinnedWindow}
+	popover={cameraView ? 'manual' : undefined}
+	role={cameraView ? 'dialog' : undefined}
+	aria-modal={cameraView ? 'true' : undefined}
+	aria-labelledby={titleId}
+	style:--linked-label-size="{linkedLabelSize}px"
+>
 	<figcaption class="bump-head">
 		<div class="bump-titles">
 			<p class="bump-overline">PRICE RANKINGS · {chartStartYear}–{chartLastYear}</p>
@@ -302,14 +427,45 @@
 		</div>
 
 		{#if !linked}
-		<div class="bump-control">
-			<label for={regionId}>Region</label>
-			
-			<select id={regionId} bind:value={selectedRegion} onchange={() => (tip = null)}>
-				{#each regions as region (region)}
-					<option value={region}>{region}</option>
-				{/each}
-			</select>
+		<div class="bump-controls">
+			<div class="bump-control">
+				<label for={regionId}>Region</label>
+				<select id={regionId} bind:value={selectedRegion} onchange={() => (tip = null)}>
+					{#each regions as region (region)}
+						<option value={region}>{region}</option>
+					{/each}
+				</select>
+			</div>
+			{#if cameraView}
+				<div class="bump-control year">
+					<label for="{instanceId}-from">From</label>
+					<select
+						id="{instanceId}-from"
+						class="from-year"
+						value={scrubState.window?.[0] ?? ''}
+						onchange={(e) => setWindow(Number(e.currentTarget.value), scrubState.window?.[1] ?? chartLastYear)}
+					>
+						<option value="" disabled>—</option>
+						{#each yearOptions as year (year)}<option value={year}>{year}</option>{/each}
+					</select>
+				</div>
+				<div class="bump-control year">
+					<label for="{instanceId}-to">To</label>
+					<select
+						id="{instanceId}-to"
+						class="to-year"
+						value={scrubState.window?.[1] ?? ''}
+						onchange={(e) => setWindow(scrubState.window?.[0] ?? chartStartYear, Number(e.currentTarget.value))}
+					>
+						<option value="" disabled>—</option>
+						{#each yearOptions as year (year)}<option value={year}>{year}</option>{/each}
+					</select>
+				</div>
+				<button type="button" class="bump-button clear-window" disabled={!scrubState.window} onclick={clearWindow}>Clear</button>
+				<button type="button" class="bump-button close-camera" bind:this={closeButton} onclick={closeCameraView}>Close</button>
+			{:else}
+				<button type="button" class="bump-button primary open-camera" bind:this={openButton} onclick={openCameraView}>Use hand controls</button>
+			{/if}
 		</div>
 		{/if}
 	</figcaption>
@@ -333,11 +489,33 @@
 							{/each}
 						</g>
 
+						{#if band}
+							<rect
+								class="window-band"
+								data-from={band[0]}
+								data-to={band[1]}
+								x={x_scale(band[0])}
+								y={-8}
+								width={x_scale(band[1]) - x_scale(band[0])}
+								height={innerHeight + 16}
+							/>
+						{/if}
+						{#if pinnedWindow}
+							<clipPath id="{instanceId}-window-clip">
+								<rect
+									x={x_scale(pinnedWindow[0])}
+									y={-10}
+									width={x_scale(pinnedWindow[1]) - x_scale(pinnedWindow[0])}
+									height={innerHeight + 20}
+								/>
+							</clipPath>
+						{/if}
+
 						{#each ordered as s (s.name)}
 							{@const d = line(s.points) ?? ''}
 							{@const first = s.points[0]}
 							{@const last = s.points[s.points.length - 1]}
-							{@const on = highlighted.has(s.name)}
+							{@const on = shown.has(s.name)}
 							{@const info = describe(s)}
 							<g
 								class="country"
@@ -346,7 +524,7 @@
 								data-country={s.name}
 								role="button"
 								tabindex="0"
-								aria-pressed={on}
+								aria-pressed={highlighted.has(s.name)}
 								aria-label={info
 									? `${s.name}, rank ${info.rank} of ${info.total} in ${info.year}`
 									: s.name}
@@ -357,7 +535,16 @@
 								onblur={() => hideTip(s.name)}
 							>
 								<path class="hit" {d} />
-								{#if on}
+								{#if on && pinnedWindow}
+									<!-- Faint over all years, full colour inside the pinned window. -->
+									{@const clip = `url(#${instanceId}-window-clip)`}
+									<path class="line outside" {d} stroke={colorOf(s.name)} />
+									<path class="casing" {d} clip-path={clip} />
+									<path class="line" {d} stroke={colorOf(s.name)} clip-path={clip} />
+									{#each pinnedWindow as year (year)}
+										<circle class="dot" cx={x_scale(year)} cy={y_scale(rankIn(s, year) ?? 1)} r="4.5" fill={colorOf(s.name)} />
+									{/each}
+								{:else if on}
 									<path class="casing" {d} />
 									<path class="line" {d} stroke={colorOf(s.name)} />
 									<circle
@@ -402,6 +589,38 @@
 							<path class="hover-line" d={line(hoverSeries.points) ?? ''} />
 						{/if}
 
+						{#if cursorYear !== null}
+							<g class="cursor" data-year={cursorYear} aria-hidden="true">
+								<line x1={x_scale(cursorYear)} x2={x_scale(cursorYear)} y1={-12} y2={innerHeight + 8} />
+								{#each series as s (s.name)}
+									{@const rank = rankIn(s, cursorYear)}
+									{#if rank !== undefined && shown.has(s.name)}
+										<circle class="dot" cx={x_scale(cursorYear)} cy={y_scale(rank)} r="5.5" fill={colorOf(s.name)} />
+									{/if}
+								{/each}
+								<rect x={x_scale(cursorYear) - 21} y={-30} width="42" height="18" rx="5" />
+								<text x={x_scale(cursorYear)} y={-17} text-anchor="middle">{cursorYear}</text>
+							</g>
+						{/if}
+
+						{#if cameraView}
+						<g class="labels ranked" data-year={labelYear} aria-hidden="true">
+							<text class="rank-head" x={innerWidth + 22} y={-16}>Rank in {labelYear}</text>
+							<!-- Stable order, so each label's node persists and can slide to its new rank. -->
+							{#each series as s (s.name)}
+								{@const rank = rankIn(s, labelYear)}
+								{#if rank !== undefined}
+									<text
+										class="label"
+										class:strong={shown.has(s.name) || hoveredName === s.name}
+										{...handlersFor(s.name)}
+										style:transform="translate({innerWidth + 8}px, {y_scale(rank)}px)"
+										dy="0.35em">{rank}. {s.name}</text
+									>
+								{/if}
+							{/each}
+						</g>
+						{:else}
 						<g class="labels" aria-hidden="true">
 							{#each ordered as s (s.name)}
 								{@const first = s.points[0]}
@@ -430,6 +649,7 @@
 								>
 							{/each}
 						</g>
+						{/if}
 					</g>
 				</svg>
 			</div>
@@ -463,8 +683,43 @@
 		{/if}
 	</div>
 
+	{#if cameraView}
+		<aside class="camera-side" aria-label="Camera and year window">
+			<BumpCameraPanel startYear={chartStartYear} endYear={chartLastYear} onGesture={handGesture} />
+			<div class="mover-panel" role="status" aria-live="polite">
+				{#if pinnedWindow}
+					<p class="mover-title">{pinnedWindow[0]} → {pinnedWindow[1]}</p>
+					{#each [['▲', 'Biggest climbers', moverList.filter((m) => m.change > 0)], ['▼', 'Biggest fallers', moverList.filter((m) => m.change < 0)]] as const as [arrow, heading, list] (heading)}
+						<p class="mover-heading">{heading}</p>
+						{#if list.length}
+							<ul>
+								{#each list as m (m.name)}
+									<li data-mover={m.name} data-change={m.change}>
+										<span class="mover-key" style:background={m.color}></span>
+										<b>{arrow} {Math.abs(m.change)}</b>
+										<span>{m.name} <small>{ordinal(m.from)} → {ordinal(m.to)}{m.tied ? ` · +${m.tied} tied` : ''}</small></span>
+									</li>
+								{/each}
+							</ul>
+						{:else}
+							<p class="mover-none">None in this window.</p>
+						{/if}
+					{/each}
+				{:else if scrubState.dragStart !== null}
+					<p class="mover-title">{scrubState.dragStart} → {scrubState.cursor ?? '…'}</p>
+					<p class="mover-none">Release to see who moved most.</p>
+				{:else}
+					<p class="mover-title">No window yet</p>
+					<p class="mover-none">Pinch at one year and drag to another, or use From and To.</p>
+				{/if}
+			</div>
+		</aside>
+	{/if}
+
 	<div class="bump-foot">
-		{#if linked}
+		{#if cameraView}
+		<p>Rank 1 is most expensive in US dollars. Change compares only the two end years of the window. Press Esc or Close to return.</p>
+		{:else if linked}
 		<p>
 			Rank 1 is most expensive. Full {shownRegion === 'All' ? 'world' : shownRegion} reference,
 			including excluded countries.
@@ -485,7 +740,7 @@
 		{/if}
 	</div>
 
-	{#if !linked}
+	{#if !linked && !cameraView}
 	<details class="bump-table">
 		<summary>View the latest ranks as a table</summary>
 		<div class="table-scroll">
@@ -922,8 +1177,252 @@
 		}
 	}
 
+	.bump-controls {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 10px;
+	}
+
+	.bump-control.year select {
+		min-width: 5.5rem;
+	}
+
+	.bump-button {
+		min-height: 36px;
+		padding: 7px 12px;
+		border: 1px solid var(--control-border);
+		border-radius: 8px;
+		background: var(--paper);
+		color: #392b23;
+		font: inherit;
+		font-size: 0.75rem;
+		cursor: pointer;
+	}
+
+	.bump-button.primary {
+		background: #12664f;
+		border-color: #12664f;
+		color: white;
+		font-weight: 700;
+	}
+
+	.bump-button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+
+	.bump-button:focus-visible {
+		outline: 3px solid var(--tomato-contrast);
+		outline-offset: 2px;
+	}
+
+	/* Camera view: the whole chart and the side panel fit one laptop screen. */
+	.bump-frame.camera {
+		position: fixed;
+		inset: 0.75rem;
+		width: calc(100vw - 1.5rem);
+		height: calc(100dvh - 1.5rem);
+		max-width: none;
+		max-height: none;
+		margin: 0;
+		box-sizing: border-box;
+		grid-template-columns: minmax(0, 1fr) 19rem;
+		grid-template-rows: auto minmax(0, 1fr) auto;
+		border: 0;
+		overflow: auto;
+	}
+
+	.bump-frame.camera::backdrop {
+		background: rgb(24 28 22 / 72%);
+	}
+
+	.camera .bump-head {
+		grid-column: 1 / -1;
+		padding: 10px 16px 8px;
+	}
+
+	.camera .bump-stage {
+		grid-column: 1;
+		min-height: 0;
+	}
+
+	.camera .bump-scroll {
+		height: 100%;
+		box-sizing: border-box;
+		overflow: hidden;
+	}
+
+	.camera .bump-plot {
+		height: 100%;
+		min-width: 0;
+		padding: 0 8px;
+	}
+
+	.camera .bump-plot svg {
+		height: 100%;
+	}
+
+	.camera .label {
+		font-size: var(--linked-label-size, 10px);
+		stroke-width: 2px;
+	}
+
+	.camera .hit {
+		stroke-width: 8;
+	}
+
+	.camera .bump-foot {
+		grid-column: 1 / -1;
+		padding: 6px 16px 8px;
+		border-radius: 0 0 10px 10px;
+	}
+
+	.camera .bump-foot p {
+		max-width: none;
+	}
+
+	.camera .tooltip {
+		max-width: min(15rem, calc(100% - 28px));
+	}
+
+	.camera-side {
+		grid-column: 2;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		min-height: 0;
+		overflow: auto;
+		padding: 10px 12px;
+		background: var(--paper);
+		border: 1px solid var(--rule);
+	}
+
+	.mover-panel p {
+		margin: 0;
+	}
+
+	.mover-title {
+		color: #392b23;
+		font-size: 1.05rem;
+		font-weight: 800;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.mover-panel .mover-heading {
+		margin-top: 10px;
+		color: var(--text-muted);
+		font-size: 0.62rem;
+		font-weight: 800;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+	}
+
+	.mover-none {
+		color: var(--text-muted);
+		font-size: 0.75rem;
+		line-height: 1.45;
+	}
+
+	.mover-panel ul {
+		margin: 4px 0 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.mover-panel li {
+		display: grid;
+		grid-template-columns: 14px 3.2rem minmax(0, 1fr);
+		align-items: baseline;
+		gap: 6px;
+		padding: 3px 0;
+		color: #392b23;
+		font-size: 0.8rem;
+	}
+
+	.mover-key {
+		width: 14px;
+		height: 4px;
+		border-radius: 2px;
+		align-self: center;
+	}
+
+	.mover-panel small {
+		display: block;
+		color: var(--text-muted);
+		font-size: 0.68rem;
+	}
+
+	.window-band {
+		fill: rgb(230 177 74 / 20%);
+		pointer-events: none;
+	}
+
+	.line.outside {
+		opacity: 0.25;
+	}
+
+	.pinned .country:not(.on) .line,
+	.pinned .country:not(.on) .dot {
+		opacity: 0.25;
+	}
+
+	.country.on .line.outside {
+		stroke-width: 2.4;
+	}
+
+	.cursor {
+		pointer-events: none;
+	}
+
+	.cursor line {
+		stroke: #392b23;
+		stroke-width: 1.5;
+	}
+
+	.cursor rect {
+		fill: #392b23;
+	}
+
+	.cursor text {
+		fill: #fffdf8;
+		font-size: 11px;
+		font-weight: 800;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.rank-head {
+		fill: var(--text-muted);
+		font-size: 10px;
+		font-weight: 800;
+	}
+
+	.ranked .label {
+		transition: transform 0.15s ease;
+	}
+
+	@media (max-width: 900px) {
+		.bump-frame.camera {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: auto minmax(24rem, 1fr) auto auto;
+		}
+
+		.camera .bump-stage,
+		.camera-side {
+			grid-column: 1;
+		}
+	}
+
+	/* The camera view is built for a laptop screen; do not offer it on phones. */
+	@media (max-width: 719.98px), (max-height: 560px) {
+		.open-camera {
+			display: none;
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
-		.line {
+		.line,
+		.ranked .label {
 			transition: none;
 		}
 	}
