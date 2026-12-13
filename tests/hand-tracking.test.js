@@ -8,7 +8,7 @@ const location = new URL('../src/lib/handTracking.ts', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(location, 'utf8'), {
 	compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
 });
-const { HandTracking, cameraError } = await import('data:text/javascript,' + encodeURIComponent(
+const { HandTracking, cameraError, STALE_RESULT_LIMIT } = await import('data:text/javascript,' + encodeURIComponent(
 	outputText.replaceAll('import.meta.url', JSON.stringify(location.href))));
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
@@ -125,4 +125,13 @@ test('permission errors explain recovery and insecure origins never request the 
 	await e.controller.start(); assert.match(e.errors[0], /denied/); assert.equal(e.workers.length, 0);
 	window.isSecureContext = false; await e.controller.start(); assert.equal(requests, 1); assert.match(e.errors.at(-1), /HTTPS/);
 	assert.match(cameraError(new DOMException('missing', 'NotFoundError')), /No camera/);
+});
+
+test('consistently late results stop tracking with an error instead of failing silently', async (t) => {
+	const e = environment(t); await e.controller.start(); const worker = e.workers[0]; worker.emit({ type: 'ready' });
+	worker.emit({ type: 'result', landmarks: [], time: performance.now() - 300 });
+	worker.emit({ type: 'result', landmarks: [], time: performance.now() });
+	assert.equal(e.results.length, 1); assert.equal(e.errors.length, 0);
+	for (let i = 0; i < STALE_RESULT_LIMIT; i++) worker.emit({ type: 'result', landmarks: [], time: performance.now() - 300 });
+	assert.equal(e.results.length, 1); assert.match(e.errors.at(-1), /too slow/);
 });

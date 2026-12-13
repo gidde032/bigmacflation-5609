@@ -219,8 +219,9 @@
 		if (!svgElement) return;
 		const box = handCanvas.getBoundingClientRect();
 		if (point.x < 0 || point.y < 0 || point.x > box.width || point.y > box.height) return;
-		const target = document.elementFromPoint(box.left + point.x, box.top + point.y);
-		if (!target || !svgElement.contains(target)) return;
+		// Skip overlays such as pinned details, so the hand reaches the countries under them.
+		const target = document.elementsFromPoint(box.left + point.x, box.top + point.y).find((item) => svgElement!.contains(item));
+		if (!target) return;
 		const element = target.closest('.country-shape.interactive, .map-marker');
 		if (!element) return null;
 		const name = element.getAttribute('data-country');
@@ -342,7 +343,7 @@
 		};
 	});
 	$effect(() => {
-		if (storyMode || linked) untrack(() => {
+		if (!cameraAllowed) untrack(() => {
 			stopCamera(); if (storyMode) closePinned();
 			if (enlarged) void setEnlarged(false);
 		});
@@ -477,6 +478,8 @@
 	// Story mode (steps 1–4 and step 5 stage a) always shows 2004 → 2024. Explore mode keeps the
 	// reader's own years, so they come back when the reader returns to step 5.
 	let storyMode = $derived(storyStep !== null);
+	// A boolean, so the effect does not rerun each time the combined view rebuilds `linked`.
+	let cameraAllowed = $derived(!storyMode && !linked);
 	let shownStart = $derived(storyMode ? STORY_START : linked?.startYear ?? startYear);
 	let shownEnd = $derived(storyMode ? STORY_END : linked?.endYear ?? endYear);
 	let view = $derived<StageView | null>(storyStep ? stageView(storyStep) : null);
@@ -1138,7 +1141,7 @@
 		<div class="hand-guide">
 			{#if cameraEnabled}
 				<p class="gesture-status" role="status">{cameraStatus || gestureLabels[gestureMode]}</p>
-				<p><b>Point and hold for 1.2 seconds</b> to select · <b>Move away and return</b> to select again · <b>Pinch and drag</b> to pan · <b>Pinch with both hands</b> and spread/bring together to zoom.</p>
+				<p><b>Point and hold for 1.2 seconds</b> to select · <b>Move away and return</b> to clear · <b>Pinch and drag</b> to pan · <b>Pinch with both hands</b> and spread/bring together to zoom.</p>
 			{:else}
 				<p>Try hand controls with your webcam. Camera processing stays on your device; video is never uploaded or recorded.</p>
 			{/if}

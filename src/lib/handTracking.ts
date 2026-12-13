@@ -6,6 +6,8 @@ export type TrackingCallbacks = {
 	onFrame: (frame: TrackingFrame) => void;
 	onError: (message: string) => void;
 };
+// About two seconds of results at 20 fps that arrive too late to use.
+export const STALE_RESULT_LIMIT = 40;
 
 export function cameraError(error: unknown): string {
 	const name = error instanceof Error ? error.name : '';
@@ -23,6 +25,7 @@ export class HandTracking {
 	private animation = 0;
 	private watchdog: ReturnType<typeof setTimeout> | undefined;
 	private busy = false;
+	private staleResults = 0;
 	private running = false;
 	private paused = false;
 	private lastFrame = -Infinity;
@@ -68,8 +71,12 @@ export class HandTracking {
 					this.schedule(generation);
 				} else if (event.data.type === 'result') {
 					this.busy = false;
-					if (!this.paused && performance.now() - event.data.time <= 250) {
+					if (this.paused) return;
+					if (performance.now() - event.data.time <= 250) {
+						this.staleResults = 0;
 						this.callbacks.onFrame({ landmarks: event.data.landmarks, time: event.data.time, ...this.frameSize });
+					} else if (++this.staleResults >= STALE_RESULT_LIMIT) {
+						this.fail('Hand tracking is too slow on this device. Normal map controls still work.');
 					}
 				}
 			};
@@ -94,7 +101,7 @@ export class HandTracking {
 		this.worker?.terminate(); this.worker = undefined;
 		this.stream?.getTracks().forEach((track) => track.stop()); this.stream = undefined;
 		this.video.pause(); this.video.srcObject = null;
-		this.running = false; this.busy = false; this.paused = false;
+		this.running = false; this.busy = false; this.paused = false; this.staleResults = 0;
 		this.lastFrame = -Infinity; this.lastVideoTime = -1;
 	}
 
