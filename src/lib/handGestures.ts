@@ -6,7 +6,7 @@ export type GestureAction =
 	| { kind: 'pan'; from: Point; to: Point }
 	| { kind: 'zoom'; from: [Point, Point]; to: [Point, Point] };
 export type GestureMode = 'idle' | 'pointing' | 'pinching' | 'panning' | 'zooming' | 'release';
-export type GestureResult = { mode: GestureMode; cursor: Point | null; action?: GestureAction };
+export type GestureResult = { mode: GestureMode; cursor: Point | null; handId?: number; action?: GestureAction };
 
 export const HAND_CONNECTIONS = [
 	[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
@@ -105,12 +105,12 @@ export class HandGestures {
 				this.openSince ??= time;
 				if (time - this.openSince >= REARM_MS) this.armed = true;
 			} else this.openSince = null;
-			return { mode: allOpen ? 'pointing' : 'release', cursor: primary.point };
+			return { mode: allOpen ? 'pointing' : 'release', cursor: primary.point, handId: primary.id };
 		}
 
 		if (this.pair) {
 			const pair = this.pair.ids.map((id) => closed.find((hand) => hand.id === id));
-			if (!pair[0] || !pair[1]) return this.cancel(primary.point);
+			if (!pair[0] || !pair[1]) return this.cancel(primary.point, primary.id);
 			const to: [Point, Point] = [pair[0].point, pair[1].point];
 			const from = this.pair.last;
 			this.pair.last = to;
@@ -124,15 +124,15 @@ export class HandGestures {
 		}
 		if (this.single) {
 			const hand = smoothed.find((item) => item.id === this.single!.id);
-			if (!hand) return this.cancel(primary.point);
+			if (!hand) return this.cancel(primary.point, primary.id);
 			if (!hand.closed) {
-				this.cancel(hand.point);
-				return { mode: 'pointing', cursor: hand.point };
+				this.cancel(hand.point, hand.id);
+				return { mode: 'pointing', cursor: hand.point, handId: hand.id };
 			}
 			this.single.dragged ||= distance(hand.point, this.single.origin) > DRAG_PX;
 			const from = this.single.last;
 			this.single.last = hand.point;
-			return { mode: this.single.dragged ? 'panning' : 'pinching', cursor: hand.point,
+			return { mode: this.single.dragged ? 'panning' : 'pinching', cursor: hand.point, handId: hand.id,
 				...(this.single.dragged ? { action: { kind: 'pan' as const, from, to: hand.point } } : {}) };
 		}
 		if (closed.length) {
@@ -141,14 +141,14 @@ export class HandGestures {
 			// Keep the original pre-pinch anchor for the existing drag threshold.
 			const origin = previousPoints.get(hand.id) ?? hand.point;
 			this.single = { id: hand.id, origin, last: hand.point, dragged: false };
-			return { mode: 'pinching', cursor: hand.point };
+			return { mode: 'pinching', cursor: hand.point, handId: hand.id };
 		}
-		return { mode: 'pointing', cursor: primary.point };
+		return { mode: 'pointing', cursor: primary.point, handId: primary.id };
 	}
 
-	private cancel(cursor: Point): GestureResult {
+	private cancel(cursor: Point, handId: number): GestureResult {
 		this.single = null; this.pair = null; this.armed = false; this.openSince = null;
-		return { mode: 'release', cursor };
+		return { mode: 'release', cursor, handId };
 	}
 }
 
