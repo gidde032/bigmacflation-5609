@@ -58,8 +58,8 @@ In laptop Chrome, use **Skip to explore the map** (or finish the affordability
 story), then choose **Use hand controls** and allow camera access. The live
 mirrored webcam appears behind the map. Point to preview and hold over the same
 country for **1.2 seconds** to select it; the cursor's progress ring fills while
-you hold. Movement within the country is allowed. Move away and return to select
-it again. Pinch thumb/index and move to pan; pinch with both hands and spread/bring
+you hold. Movement within the country is allowed. Move away and return to clear
+it. Pinch thumb/index and move to pan; pinch with both hands and spread/bring
 them together to zoom. Starting a pinch cancels the dwell. Mouse and keyboard
 selection also highlight one country and pin its details without automatic zoom.
 Select it again to clear.
