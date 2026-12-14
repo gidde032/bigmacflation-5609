@@ -145,6 +145,12 @@
 		return linked ? calculated.filter((row) => linked.eligibleCountries.includes(row.country)) : calculated;
 	});
 
+	// Keep the existing symmetric scale and the 2% inset at each end of the track.
+	const barPosition = (value: number, limit: number) => 50 + (value / limit) * 48;
+	let hoveredBar = $state<string | null>(null);
+	let focusedBar = $state<string | null>(null);
+	let barTip = $derived(results.find((row) => row.country === (hoveredBar ?? focusedBar)));
+
 	let maxRealChange = $derived(Math.max(1, ...results.map((row) => Math.abs(row.realChange))));
 
 	let selected = $derived(
@@ -421,17 +427,22 @@
 	}
 
 	function signedPercent(value: number) {
-		return `${value > 0 ? '+' : ''}${number(value)}%`;
+		if (!Number.isFinite(value)) return 'Unavailable';
+		const magnitude = number(Math.abs(value));
+		return `${magnitude === '0.0' ? '' : value < 0 ? '−' : '+'}${magnitude}%`;
 	}
 </script>
 
-<svelte:window onkeydown={(event) => { if (event.key === 'Escape') trendTip = null; }} />
+<svelte:window onkeydown={(event) => { if (event.key === 'Escape') {
+	trendTip = null;
+	hoveredBar = focusedBar = null;
+} }} />
 
 <div class="inflation-box" class:linked={!!linked} role="group" aria-labelledby={`${instanceId}-title`}>
 	<h3 id={`${instanceId}-title`}>Did Big Macs outpace inflation?</h3>
 
 	<p class="description">
-		{#if linked}Local Big Mac prices adjusted for general inflation.{:else}Compare the change in Big Mac prices after accounting for general consumer price inflation.{/if}
+		Real price change shows how much local Big Mac prices changed after accounting for general inflation (CPI).
 	</p>
 
 	{#if loading}
@@ -477,17 +488,43 @@
 		{:else}
 			{#if !linked}
 			<p class="instructions">
-				<strong>How to explore:</strong> Select a time period and region. Click a country below to
-				see its price and inflation trends.
+				Use the year and region filters to explore different time periods and countries.
 			</p>
 			{/if}
 
 			<div class="legend">
-				<span><i class="red"></i> {linked ? 'Rose after inflation' : 'Big Mac price rose after inflation'}</span>
-				<span><i class="blue"></i> {linked ? 'Fell after inflation' : 'Big Mac price fell after inflation'}</span>
+				<span><i class="red"></i> Positive · Big Mac prices outpaced CPI</span>
+				<span><i class="blue"></i> Negative · Big Mac prices lagged CPI</span>
 			</div>
 
-			<p class="metric-axis-label">Big Mac price change after inflation (%)</p>
+			<div class="bar-readout">
+				{#if barTip}
+					<div id={`${instanceId}-bar-tooltip`} role="tooltip">
+						<strong>{barTip.country} · {startYear}–{endYear}</strong>
+						<div class="bar-metrics">
+							<span>Local Big Mac {signedPercent(barTip.bigMacChange)}</span>
+							<span>CPI {signedPercent(barTip.inflationChange)}</span>
+							<span>Real {signedPercent(barTip.realChange)}</span>
+						</div>
+					</div>
+				{:else}
+					Hover over or focus a bar for its values. Select a bar to compare its prices and CPI over time.
+				{/if}
+			</div>
+
+			<p class="metric-axis-label">
+				Real price change · Shown {signedPercent(results[results.length - 1].realChange)}
+				to {signedPercent(results[0].realChange)}
+			</p>
+			<div class="chart-axis" aria-hidden="true">
+				<div class="axis-row">
+					<div class="axis-ticks">
+						<span>{signedPercent(-maxRealChange)}</span>
+						<span>0%</span>
+						<span>{signedPercent(maxRealChange)}</span>
+					</div>
+				</div>
+			</div>
 
 			<div class="country-chart" bind:this={countryChart} aria-label="Country real price changes">
 				{#each results as row (row.country)}
@@ -500,11 +537,23 @@
 						style:--selection-color={selectionColor(row.country)}
 						aria-pressed={isSelected(row.country)}
 						onclick={() => toggleCountry(row.country)}
-						onpointerenter={() => hoverCountry(row.country)}
-						onpointerleave={() => hoverCountry(null)}
-						onfocus={() => hoverCountry(row.country)}
-						onblur={() => hoverCountry(null)}
-						title={`${row.country}: ${signedPercent(row.realChange)} after inflation`}
+						aria-describedby={barTip?.country === row.country ? `${instanceId}-bar-tooltip` : undefined}
+						onpointerenter={(event) => {
+							if (event.pointerType !== 'touch') hoveredBar = row.country;
+							hoverCountry(row.country);
+						}}
+						onpointerleave={() => {
+							hoveredBar = null;
+							hoverCountry(null);
+						}}
+						onfocus={() => {
+							focusedBar = row.country;
+							hoverCountry(row.country);
+						}}
+						onblur={() => {
+							focusedBar = null;
+							hoverCountry(null);
+						}}
 					>
 						<span class="country-name">{row.country}</span>
 
@@ -514,10 +563,8 @@
 								class="bar"
 								class:positive={row.realChange >= 0}
 								class:negative={row.realChange < 0}
-								style:left={row.realChange >= 0
-									? '50%'
-									: 50 - (Math.abs(row.realChange) / maxRealChange) * 48 + '%'}
-								style:width={(Math.abs(row.realChange) / maxRealChange) * 48 + '%'}
+								style:left={barPosition(Math.min(0, row.realChange), maxRealChange) + '%'}
+								style:width={Math.abs(barPosition(row.realChange, maxRealChange) - 50) + '%'}
 							></span>
 						</span>
 
@@ -542,8 +589,7 @@
 			<p class="note bar-note">
 				{#if linked}Click a bar to select; click it again to clear.{:else}
 				Values show cumulative Big Mac price change after adjusting for cumulative CPI:
-				((price end / price start) / (CPI end / CPI start) - 1) × 100. Red means prices rose in real terms;
-				blue means they fell.
+				((price end / price start) / (CPI end / CPI start) - 1) × 100.
 				{/if}
 			</p>
 
@@ -553,7 +599,7 @@
 
 					<div class="numbers">
 						<div>
-							<small>{linked ? 'Big Mac price' : 'Big Mac price change'}</small>
+							<small>Local Big Mac price change</small>
 							<strong>{signedPercent(selected.bigMacChange)}</strong>
 						</div>
 
@@ -781,17 +827,74 @@
 		text-align: center;
 	}
 
+	.bar-readout {
+		box-sizing: border-box;
+		min-height: 3.65em;
+		margin-bottom: 6px;
+		padding: 4px 8px;
+		border-radius: 6px;
+		background: #fff0c4;
+		font-size: 0.75rem;
+		line-height: 1.4;
+	}
+
+	.bar-metrics {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 0.8em;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.chart-axis,
+	.country-chart {
+		padding-right: 4px;
+		scrollbar-gutter: stable;
+	}
+
+	.chart-axis {
+		overflow: hidden;
+	}
+
+	.axis-ticks {
+		grid-column: 2;
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		margin-inline: 2%;
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		color: #6b665c;
+	}
+
+	.axis-ticks span:nth-child(2) {
+		text-align: center;
+	}
+
+	.axis-ticks span:last-child {
+		text-align: right;
+	}
+
 	.country-chart {
 		max-height: 400px;
 		overflow-y: auto;
-		padding-right: 4px;
+	}
+
+	.chart-axis,
+	.country-chart {
+		--row-columns: 95px minmax(0, 1fr) 78px;
+		--row-gap: 8px;
+	}
+
+	.axis-row,
+	.country-row {
+		display: grid;
+		grid-template-columns: var(--row-columns);
+		padding-inline: 5px;
+		align-items: center;
+		gap: var(--row-gap);
 	}
 
 	.country-row {
-		display: grid;
-		grid-template-columns: 95px minmax(0, 1fr) 78px;
-		align-items: center;
-		gap: 8px;
 		width: 100%;
 		padding: 9px 5px;
 		border: none;
@@ -981,18 +1084,31 @@
 		margin: 0 0 7px;
 	}
 
+	.linked .chart-axis,
+	.linked .country-chart {
+		--row-columns: minmax(85px, .95fr) minmax(0, 1fr) 62px;
+		--row-gap: 5px;
+		scrollbar-width: thin;
+	}
+
+	.linked .axis-row,
+	.linked .country-row {
+		border-left: 4px solid transparent;
+	}
+
+	.linked .bar-readout {
+		font-size: 10px;
+	}
+
 	.linked .country-chart {
 		flex: 1 1 0;
 		min-height: 70px;
 		max-height: none;
 		overscroll-behavior: contain;
-		scrollbar-width: thin;
 	}
 
 	.linked .country-row {
 		box-sizing: border-box;
-		grid-template-columns: minmax(85px, .95fr) minmax(0, 1fr) 62px;
-		gap: 5px;
 		min-height: 32px;
 		padding-top: 5px;
 		padding-bottom: 5px;
@@ -1146,9 +1262,14 @@
 			grid-template-columns: 1fr;
 		}
 
-		.country-row {
-			grid-template-columns: 75px minmax(0, 1fr) 70px;
-			gap: 5px;
+		.chart-axis,
+		.country-chart {
+			--row-columns: 75px minmax(0, 1fr) 70px;
+			--row-gap: 5px;
+		}
+
+		.axis-ticks {
+			font-size: 10px;
 		}
 
 		.country-name,
