@@ -652,3 +652,25 @@ test('every affordability story step uses the one step height with a 960px floor
 	for (const height of stepHeights) assert.equal(height, 'var(--story-step-height)');
 	assert.match(storyCss, /\.story-steps\s*\{[^}]*grid-auto-rows:\s*1fr;/, 'Steps stay equal height');
 });
+
+test('the footer acknowledges the team, data sources, code, and testers', () => {
+	const open = renderedPage.indexOf('id="acknowledgments"');
+	assert.notEqual(open, -1, 'Missing acknowledgments block');
+	const footerStart = renderedPage.lastIndexOf('<footer', open);
+	assert.notEqual(footerStart, -1, 'Acknowledgments live in the footer');
+	const close = renderedPage.indexOf('</footer>', open);
+	const html = renderedPage.slice(open, close);
+	const text = visibleText(html);
+
+	for (const name of ['Amvi Dwivedi', 'Ben Pullis', 'Finn Gidden']) {
+		assert.ok(text.includes(name), 'Credits team member ' + name);
+	}
+	for (const source of ['The Economist, Big Mac Index', 'World Bank, FP.CPI.TOTL', 'Natural Earth', 'world-atlas']) {
+		assert.ok(text.includes(source), 'Cites ' + source);
+	}
+	for (const code of ['Svelte', 'D3', 'MediaPipe Hand Landmarker', 'svelte-scrolly']) {
+		assert.ok(text.includes(code), 'Credits ' + code);
+	}
+	assert.ok(text.includes('tested the site'), 'Thanks the user-study participants');
+	assert.ok(ids.has('acknowledgments-heading'), 'The block has a labelled heading');
+});

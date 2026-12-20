@@ -358,6 +358,59 @@
 
 	<footer class="site-footer">
 		<div class="bun-seam" aria-hidden="true"></div>
+		<div class="credits" id="acknowledgments" role="region" aria-labelledby="acknowledgments-heading">
+			<h2 id="acknowledgments-heading">Acknowledgments</h2>
+			<div class="credits-grid">
+				<div>
+					<h3>Team</h3>
+					<p>Amvi Dwivedi, Ben Pullis, and Finn Gidden. CSCI 5609, University of Minnesota.</p>
+				</div>
+				<div>
+					<h3>Data</h3>
+					<ul>
+						<li>
+							Big Mac prices, exchange rates, and GDP per capita:
+							<a href="https://github.com/TheEconomist/big-mac-data">The Economist, Big Mac Index</a>.
+						</li>
+						<li>
+							Consumer price index:
+							<a href="https://data.worldbank.org/indicator/FP.CPI.TOTL">World Bank, FP.CPI.TOTL (2010 = 100)</a>,
+							CC BY 4.0.
+						</li>
+						<li>
+							Country shapes:
+							<a href="https://www.naturalearthdata.com/">Natural Earth</a>, through
+							<a href="https://github.com/topojson/world-atlas">world-atlas</a> by Mike Bostock.
+						</li>
+					</ul>
+				</div>
+				<div>
+					<h3>Code</h3>
+					<ul>
+						<li>
+							Built with <a href="https://svelte.dev/">Svelte</a>, <a href="https://d3js.org/">D3</a>,
+							and <a href="https://github.com/topojson/topojson-client">topojson-client</a>.
+						</li>
+						<li>
+							Hand tracking:
+							<a href="https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker">MediaPipe Hand Landmarker</a>
+							by Google.
+						</li>
+						<li>
+							Scroll container based on the CSCI 5609 lecture's Scroll API and Lea Verou's
+							<a href="https://github.com/LeaVerou/svelte-scrolly">svelte-scrolly</a>.
+						</li>
+					</ul>
+				</div>
+				<div>
+					<h3>Thanks</h3>
+					<p>
+						The CSCI 5609 course staff for lecture examples and feedback, and the three UMN students who
+						tested the site.
+					</p>
+				</div>
+			</div>
+		</div>
 		<div class="footer-inner">
 			<a class="brand footer-brand" href="#introduction" aria-label="Big MacFlation home">
 				<span class="brand-mark" aria-hidden="true">
