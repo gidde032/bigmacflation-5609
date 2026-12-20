@@ -495,9 +495,9 @@
 	{/if}
 
 	<figcaption>
-		Real price change compares local Big Mac price growth with CPI growth.
-		Positive values mean Big Macs became more expensive after adjusting
-		for inflation.
+		Real price change adjusts local Big Mac prices for inflation.
+		<span class="positive-text">Positive values</span> mean prices outpaced CPI.
+		<span class="negative-text">Negative values</span> mean prices lagged CPI.
 	</figcaption>
 </figure>
 
