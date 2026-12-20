@@ -696,6 +696,53 @@ a:focus-visible {
 	background: var(--surface);
 }
 
+.credits {
+	width: min(100% - 3rem, 82rem);
+	margin-inline: auto;
+	padding-block: 1.5rem 0.5rem;
+	color: var(--text-muted);
+	font-size: 0.72rem;
+	line-height: 1.5;
+}
+
+.credits h2 {
+	margin: 0 0 0.75rem;
+	color: var(--ink);
+	font-size: 0.95rem;
+}
+
+.credits-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 1rem 1.5rem;
+}
+
+.credits h3 {
+	margin: 0 0 0.3rem;
+	color: var(--ink);
+	font-size: 0.72rem;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.credits p,
+.credits ul {
+	margin: 0;
+}
+
+.credits ul {
+	padding-left: 1rem;
+}
+
+.credits a {
+	color: #51584f;
+	font-weight: 700;
+}
+
+.credits a:hover {
+	color: var(--tomato-contrast);
+}
+
 .footer-inner {
 	display: flex;
 	min-height: 4.5rem;
@@ -729,6 +776,10 @@ a:focus-visible {
 }
 
 @media (max-width: 900px) {
+	.credits-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
 	.header-inner {
 		grid-template-columns: auto minmax(0, 1fr);
 		gap: 0.75rem 1rem;
@@ -759,6 +810,14 @@ a:focus-visible {
 	.closing-inner,
 	.footer-inner {
 		width: min(100% - 2rem, 82rem);
+	}
+
+	.credits {
+		width: min(100% - 2rem, 82rem);
+	}
+
+	.credits-grid {
+		grid-template-columns: minmax(0, 1fr);
 	}
 
 	.header-inner {
